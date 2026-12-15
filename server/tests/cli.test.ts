@@ -18,6 +18,15 @@ describe('parseCli', () => {
     expect(p('install-plugin').command).toBe('install-plugin');
   });
 
+  it('parses index-presets command and rejects missing folder', () => {
+    expect(p('index-presets', '/tmp/user-presets')).toEqual({
+      command: 'index-presets',
+      flags: {},
+      targetDir: '/tmp/user-presets',
+    });
+    expect(() => p('index-presets')).toThrow(/requires a local folder path/);
+  });
+
   it('parses help', () => {
     expect(p('--help').command).toBe('help');
     expect(p('-h').command).toBe('help');

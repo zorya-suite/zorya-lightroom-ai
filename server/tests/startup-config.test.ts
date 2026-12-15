@@ -3,11 +3,11 @@ import { parseAllowedCatalogs } from '../src/catalog-guard.js';
 import { describeStartupConfig, resolveStartupConfig } from '../src/startup-config.js';
 
 describe('resolveStartupConfig', () => {
-  it('uses defaults with no flags and no env', () => {
+  it('uses defaults with no flags and no env (read-only enabled by default)', () => {
     const config = resolveStartupConfig({}, {});
     expect(config).toEqual({
       toolsets: { value: ['core'], source: 'default' },
-      readOnly: { value: false, source: 'default' },
+      readOnly: { value: true, source: 'default' },
       requestPort: { value: 58763, source: 'default' },
       responsePort: { value: 58764, source: 'default' },
     });
@@ -16,7 +16,7 @@ describe('resolveStartupConfig', () => {
   it('treats an empty env value as the default', () => {
     const config = resolveStartupConfig({}, { LIGHTROOM_MCP_TOOLSETS: ' ', LIGHTROOM_MCP_READ_ONLY: '' });
     expect(config.toolsets).toEqual({ value: ['core'], source: 'default' });
-    expect(config.readOnly).toEqual({ value: false, source: 'default' });
+    expect(config.readOnly).toEqual({ value: true, source: 'default' });
   });
 
   it('reads env vars', () => {
@@ -74,10 +74,10 @@ describe('describeStartupConfig', () => {
       { toolsets: 'core,develop,masks' },
       { LIGHTROOM_MCP_READ_ONLY: '1', LIGHTROOM_MCP_RESPONSE_PORT: '48764' },
     );
-    expect(describeStartupConfig(config)).toBe(
+    expect(describeStartupConfig(config, parseAllowedCatalogs(undefined))).toBe(
       'toolsets core,develop,masks (flag --toolsets); '
       + 'read-only true (env LIGHTROOM_MCP_READ_ONLY); '
-      + 'writes in any catalog (default); '
+      + 'writes locked until LIGHTROOM_MCP_ALLOWED_CATALOGS is set (default); '
       + 'request port 58763 (default); '
       + 'response port 48764 (env LIGHTROOM_MCP_RESPONSE_PORT)',
     );

@@ -8,6 +8,7 @@ export const ALLOWED_CATALOGS_ENV = "LIGHTROOM_MCP_ALLOWED_CATALOGS";
 export interface CatalogGuard {
   platform: NodeJS.Platform;
   rules: ReadonlyArray<(normalizedPath: string) => boolean>;
+  lockedByDefault?: boolean;
 }
 
 function pathApi(platform: NodeJS.Platform): typeof path.posix {
@@ -57,12 +58,14 @@ function expandHome(entry: string, platform: NodeJS.Platform): string {
 /**
  * Parses LIGHTROOM_MCP_ALLOWED_CATALOGS: catalog files, folders or `*`/`?`
  * patterns separated by `;` or new lines. An entry matches the catalog file
- * or any folder above it. Returns null when unset or empty, which leaves
- * writes unguarded.
+ * or any folder above it. When unset or empty, returns a locked guard that
+ * blocks all writes by default until an explicit catalog allowlist is configured.
  */
-export function parseAllowedCatalogs(raw?: string, platform: NodeJS.Platform = process.platform): CatalogGuard | null {
+export function parseAllowedCatalogs(raw?: string, platform: NodeJS.Platform = process.platform): CatalogGuard {
   const entries = (raw ?? "").split(/[;\r\n]/).map((entry) => entry.trim()).filter((entry) => entry !== "");
-  if (entries.length === 0) return null;
+  if (entries.length === 0) {
+    return { platform, rules: [], lockedByDefault: true };
+  }
   const rules = entries.map((entry) => {
     const expanded = expandHome(entry, platform);
     if (!pathApi(platform).isAbsolute(expanded)) {
@@ -72,10 +75,11 @@ export function parseAllowedCatalogs(raw?: string, platform: NodeJS.Platform = p
     const test = /[*?]/.test(normalized) ? globMatcher(normalized) : (candidate: string) => candidate === normalized;
     return (catalogPath: string) => catalogAndFolders(catalogPath).some(test);
   });
-  return { platform, rules };
+  return { platform, rules, lockedByDefault: false };
 }
 
 export function catalogAllowed(guard: CatalogGuard, catalogPath: string): boolean {
+  if (guard.lockedByDefault || guard.rules.length === 0) return false;
   const normalized = normalizeCatalogPath(catalogPath, guard.platform);
   return guard.rules.some((rule) => rule(normalized));
 }
@@ -101,6 +105,9 @@ function refusal(text: string): ToolResponse {
 export async function refuseOutsideAllowedCatalogs(
   guard: CatalogGuard, callTool: ToolCaller, name: string, signal?: AbortSignal,
 ): Promise<ToolResponse | null> {
+  if (guard.lockedByDefault || guard.rules.length === 0) {
+    return refusal(`Tool "${name}" was not run: allowed-catalog lock is enabled by default and ${ALLOWED_CATALOGS_ENV} is not set. Set ${ALLOWED_CATALOGS_ENV} to an isolated test catalog path and restart the server.`);
+  }
   let detail: string;
   let catalogPath: unknown;
   try {

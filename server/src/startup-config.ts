@@ -57,7 +57,10 @@ function origin(source: SettingSource, flag: string | null, envName: string): st
 }
 
 function describeAllowedCatalogs(guard: CatalogGuard | null): string {
-  if (guard === null) return "writes in any catalog (default)";
+  if (guard === null) return "writes in any catalog (explicit override)";
+  if (guard.lockedByDefault || guard.rules.length === 0) {
+    return `writes locked until ${ALLOWED_CATALOGS_ENV} is set (default)`;
+  }
   const entries = guard.rules.length === 1 ? "1 entry" : `${guard.rules.length} entries`;
   return `writes only in catalogs matching ${entries} (env ${ALLOWED_CATALOGS_ENV})`;
 }

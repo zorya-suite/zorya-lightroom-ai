@@ -1529,12 +1529,38 @@ describe("HandlerDevelop.setDevelopSettings items", function()
             { photo_id = 999, settings = { Exposure2012 = 1 } },
         } })
 
-        assert.are.same({ success = true, applied = 2, missing = { "ghost", "999" } }, r)
+        assert.are.same({ success = true, applied = 2, missing = { "ghost", "999" }, history_name = "Set Develop Settings" }, r)
         assert.are.same({ Exposure2012 = 0.5 }, a:getRawMetadata("__appliedSettings"))
         assert.are.same({ Contrast2012 = 15, Temperature = 5200 }, b:getRawMetadata("__appliedSettings"))
         assert.are.equal("Set Develop Settings", b:getRawMetadata("__appliedHistoryName"))
         assert.are.equal(1, catalog.getWriteAccessCount())
         assert.is_false(catalog.getQueriedInsideWriteAccess())
+    end)
+
+    it("records custom history_name on single and batch writes and rejects control chars", function()
+        local catalog, Handler, a, b = two()
+        local single = Handler.setDevelopSettings({
+            photo_id = "1",
+            settings = { Exposure2012 = 0.35 },
+            history_name = "Zorya v1: Portrait Pass 1",
+        })
+        assert.are.equal("Zorya v1: Portrait Pass 1", single.history_name)
+        assert.are.equal("Zorya v1: Portrait Pass 1", a:getRawMetadata("__appliedHistoryName"))
+
+        local batch = Handler.setDevelopSettings({
+            items = { { photo_id = "2", settings = { Contrast2012 = 8 } } },
+            history_name = "Zorya v1: Preset Kodak Portra 160 (62%)",
+        })
+        assert.are.equal("Zorya v1: Preset Kodak Portra 160 (62%)", batch.history_name)
+        assert.are.equal("Zorya v1: Preset Kodak Portra 160 (62%)", b:getRawMetadata("__appliedHistoryName"))
+        assert.are.equal(2, catalog.getWriteAccessCount())
+
+        assert.has_error(function()
+            Handler.setDevelopSettings({ photo_id = "1", settings = { Exposure2012 = 0 }, history_name = "   " })
+        end)
+        assert.has_error(function()
+            Handler.setDevelopSettings({ photo_id = "1", settings = { Exposure2012 = 0 }, history_name = "Bad\nName" })
+        end)
     end)
 
     it("writes nothing when any item is invalid", function()
@@ -1581,7 +1607,7 @@ describe("HandlerDevelop.setDevelopSettings items", function()
 
         local r = Handler.setDevelopSettings({ items = { { photo_id = "ghost", settings = { Exposure2012 = 1 } } } })
 
-        assert.are.same({ success = true, applied = 0, missing = { "ghost" } }, r)
+        assert.are.same({ success = true, applied = 0, missing = { "ghost" }, history_name = "Set Develop Settings" }, r)
         assert.are.equal(0, catalog.getWriteAccessCount())
     end)
 end)

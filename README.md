@@ -1,493 +1,177 @@
-# Lightroom Classic MCP Server
+# Zorya Lightroom AI (`v1`)
 
-Lets Claude (and other AI assistants) talk to your **Adobe Lightroom Classic** photo catalog. Search photos, set ratings, edit develop settings, manage collections, import/export — all by chatting.
+**Mature, preset-aware, local-first AI editing assistant and MCP server for Adobe Lightroom Classic on Windows (and macOS).**
 
-[![npm](https://img.shields.io/npm/v/@mskalski/lightroom-mcp.svg)](https://www.npmjs.com/package/@mskalski/lightroom-mcp)
-[![release](https://img.shields.io/github/v/release/Automaat/lightroom-mcp.svg)](https://github.com/Automaat/lightroom-mcp/releases/latest)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-mskalski-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/mskalski)
+Forked from [`Automaat/lightroom-mcp`](https://github.com/Automaat/lightroom-mcp) (`Copyright (c) 2026 Marcin Skalski`, **MIT License**) under [`zorya-suite/zorya-lightroom-ai`](https://github.com/zorya-suite/zorya-lightroom-ai), preserving the MIT license, full upstream attribution, and third-party notices ([`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)).
 
-> **Works with:** Claude Desktop, Claude Code, Codex CLI, Cursor, Windsurf, VS Code.
-> **Needs:** Lightroom Classic on macOS or Windows. Nothing else — no programming required.
-> **Other languages:** [繁體中文](README.zh-TW.md)
+> **Read First:** Architectural invariants, the 11-criterion professional photographer quality rubric, preset licensing gates, and privacy rules are governed by [`docs/AGENT_CONTEXT.md`](./docs/AGENT_CONTEXT.md).
 
 ---
 
-## Install (Claude Desktop — easiest, 3 steps)
+## Key Capabilities in `v1`
 
-This is the recommended path. Takes ~2 minutes, no terminal needed.
-
-### 1. Download the installer
-
-Go to the [latest release page](https://github.com/Automaat/lightroom-mcp/releases/latest) and download the file ending in **`.mcpb`** (it's near the top, called `lightroom-mcp-<version>.mcpb`).
-
-### 2. Double-click the downloaded file
-
-Claude Desktop opens automatically and asks: *"Install Lightroom Classic extension?"*. Click **Install**.
-
-> Don't have Claude Desktop yet? Get it free from [claude.com/download](https://claude.com/download). It runs on Mac and Windows.
-
-### 3. Turn on the plugin in Lightroom
-
-1. **Quit and reopen Lightroom Classic.** (The plugin needs a restart to show up.)
-2. In Lightroom, click **File** in the menu bar → **Plug-in Manager**.
-3. In the left list, click **Lightroom MCP**.
-4. On the right, click the **Start Server** button.
-5. You should see "Server running" appear. Done!
-
-### Try it
-
-Open Claude Desktop and type:
-
-> *List all my Lightroom collections.*
-
-Claude will list every collection in your catalog.
-
-Some other things to try:
-- *"Find all my 5-star photos from last summer."*
-- *"Add the keyword 'portfolio' to the photos I have selected in Lightroom."*
-- *"Apply the 'Vivid' develop preset to these photos."*
-- *"Compare my approved 'John Warm v3' preset with the current candidate."*
-- *"Create a versioned preset checkpoint from this representative photo and export it."*
-- *"Export the selected photos to my Desktop as JPEGs at 2000px wide."*
+1. **Safe Default Posture on First Launch:**
+   - **Read-only mode enabled by default** (`LIGHTROOM_MCP_READ_ONLY=true` when unset).
+   - **Allowed-catalog lock enabled by default** (`LIGHTROOM_MCP_ALLOWED_CATALOGS` blocks all writes when unset).
+   - **Localhost / Private-Network Only:** Plug-in sockets connect strictly over `127.0.0.1` / `::1` or RFC1918/RFC4193 LAN addresses; auth tokens live outside the repository (`~/.config/lightroom-mcp/token`).
+2. **Professional Photographer Quality Baseline (11 Verifiable Criteria):**
+   - Evaluates and elevates every image across **exposure**, **white balance**, **natural skin tones**, **local contrast**, **color harmony**, **sharpening**, **noise control**, **crop/composition**, **horizon leveling**, **scene reading**, and **batch consistency**—never blind preset copying or uncritical habit imitation.
+   - Every recipe explains *what* it changes and *why* in plain, simple language so the photographer can **approve**, **correct**, or **reject** each decision.
+3. **Preset Library & Preset-Aware Recipe Engine:**
+   - Discovers presets already installed in Lightroom Classic at runtime (without copying Adobe files), indexes user-provided `.xmp` folders outside the repo, and includes 6 curated MIT-licensed film-emulation presets from [`peva3/EmulsionPresets`](https://github.com/peva3/EmulsionPresets).
+   - Uses presets **as a starting point only** (with honest local scalar slider interpolation for non-100% amounts), then computes photo-specific post-preset Develop corrections.
+4. **Non-Destructive Virtual-Copy Application & Before/After Verification:**
+   - Always creates a **Virtual Copy** (`Zorya AI v1`) and pre-edit **Develop Snapshot** (`Zorya Before Edit`), records **named Develop History steps**, compares rendered before/after previews (histogram, highlight/shadow clipping, skin-tone stability, apparent noise, horizon/crop), runs bounded correction passes (`<= 2` default, max `3`), and pauses for human review when confidence drops.
+5. **Privacy-Gated Model Router (`zero secrets in code`):**
+   - **Ollama (local):** Default for high-volume work and all data that must stay on the laptop.
+   - **Gemini API:** Vision analysis and second opinion **only** with explicit per-batch cloud authorization on downscaled previews (`<= 1280px`) and stripped EXIF.
+   - **Groq:** Fast classification, scene grouping summaries, and concise plain-language explanations (requires explicit per-batch cloud authorization; receives zero image bytes, client names, or paths).
+   - **Google Colab (optional):** Temporary heavy-batch runner via sanitized file-based bundles (`exportColabBatchBundle`) with zero saved credentials.
+6. **Editable Style Profile & Sanitized Batch Reports:**
+   - [`config/style-profile.default.json`](./config/style-profile.default.json) defines shoot-type bounds layered onto an **immutable professional quality floor**; preferences update **only** on explicit human approvals and corrections.
+   - Scene-grouped batch engine locks one anchor photo + anchor preset/amount per lighting/WB cluster, adapts per frame, and outputs sanitized **Markdown** and **JSON** batch reports with zero leaked keys or raw personal paths.
 
 ---
 
-## Install (other AI tools)
+## Windows Installation for Adobe Lightroom Classic
 
-Already using Claude Code, Codex, Cursor, Windsurf, or VS Code? Pick your tool below. **All paths still end with the Lightroom step from the section above** — restart Lightroom and click **Start Server** in Plug-in Manager.
+### Prerequisites
+- **Windows 10 or Windows 11 (64-bit)**
+- **Adobe Lightroom Classic** (v13.3+ recommended for native AI Subject/Sky/People masks; SDK minimum 8.0+)
+- **Node.js 22+** (LTS)
+- *(Optional, recommended for 100% local AI)* [**Ollama for Windows**](https://ollama.com) running on `http://127.0.0.1:11434`
 
-The npm server requires Node.js 20 or later.
+### Step-by-Step Windows Setup
 
-<details>
-<summary><b>Claude Code</b></summary>
-
-Load the Claude plugin from a checkout to get the MCP server and the bundled skill together:
-
-```bash
-git clone https://github.com/Automaat/lightroom-mcp.git
-claude --plugin-dir ./lightroom-mcp
-```
-
-Use `/plugin` to check that `lightroom` is loaded. The skill is available as
-`/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required: the
-plugin starts the published npm server with `npx`. That package includes the Lua bundle and
-installs it on first start when no Lightroom MCP plug-in is already installed.
-Restart Lightroom and click **Start Server** in Plug-in Manager.
-
-The same `.mcpb` file as Claude Desktop also works. To install only the MCP server:
-
-```bash
-claude mcp add lightroom -- npx -y @mskalski/lightroom-mcp
-```
-
-</details>
-
-<details>
-<summary><b>Codex CLI</b></summary>
-
-```bash
-codex mcp add lightroom -- npx -y @mskalski/lightroom-mcp
-```
-
-The Lightroom plugin installs itself the first time Codex talks to the server.
-
-To add Develop and mask tools, pass `--toolsets` in `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.lightroom]
-command = "npx"
-args = ["-y", "@mskalski/lightroom-mcp", "--toolsets", "core,develop,masks"]
-```
-
-Some clients, Codex Desktop among them, do not pass the `env` block to the server, so `LIGHTROOM_MCP_TOOLSETS` set there has no effect. Flags work in every client. At startup the server logs one stderr line, such as `Effective config: toolsets core,develop,masks (flag --toolsets); read-only false (default); writes in any catalog (default); ...`, showing what it enabled, whether `LIGHTROOM_MCP_ALLOWED_CATALOGS` limits writes, and where each value came from.
-
-</details>
-
-<details>
-<summary><b>Cursor / Windsurf / VS Code (Continue, Cline, Roo, ...)</b></summary>
-
-Open your client's MCP settings and add:
-
-```json
-{
-  "mcpServers": {
-    "lightroom": {
-      "command": "npx",
-      "args": ["-y", "@mskalski/lightroom-mcp"]
-    }
-  }
-}
-```
-
-The plugin installs itself the first time your client starts the server. If your client only starts the server on first tool call, you can install the plugin upfront:
-
-```bash
-npx -y @mskalski/lightroom-mcp install-plugin
-```
-
-</details>
-
-<details>
-<summary><b>No Node.js installed? Use the standalone binary</b></summary>
-
-1. Download the right file from the [latest release](https://github.com/Automaat/lightroom-mcp/releases/latest):
-   - **Mac (Apple Silicon, M1/M2/M3/M4):** `lightroom-mcp-darwin-arm64`
-   - **Mac (Intel):** `lightroom-mcp-darwin-x64`
-   - **Windows:** `lightroom-mcp-windows-x64.exe`
-
-2. **macOS only** — make it runnable and bypass Gatekeeper (the binary isn't signed):
-   ```bash
-   chmod +x ~/Downloads/lightroom-mcp-darwin-arm64
-   xattr -d com.apple.quarantine ~/Downloads/lightroom-mcp-darwin-arm64
+1. **Clone & build the local MCP server:**
+   ```powershell
+   git clone -b feat/v1-zorya-lightroom-ai https://github.com/zorya-suite/zorya-lightroom-ai.git
+   cd zorya-lightroom-ai\server
+   npm ci
+   npm run build
    ```
 
-3. Download `LightroomMCP-macos.lrplugin.zip` (or `LightroomMCP-windows.lrplugin.zip`) from the same release and extract it next to the binary, so the `LightroomMCP.lrplugin` folder sits beside it. Then install the Lightroom plugin:
-   ```bash
-   ~/Downloads/lightroom-mcp-darwin-arm64 install-plugin
+2. **Install the Lightroom Classic Lua plug-in:**
+   ```powershell
+   node dist/index.js install-plugin
    ```
+   This copies `LightroomMCP.lrplugin` into:
+   `%APPDATA%\Adobe\Lightroom\Modules\LightroomMCP.lrplugin`
+   *(Alternatively, in Lightroom Classic open **File -> Plug-in Manager... -> Add** and select `plugin\LightroomMCP.lrplugin`.)*
 
-4. Point your AI tool at the binary's full path. Example for Codex:
-   ```bash
-   codex mcp add lightroom -- /Users/you/Downloads/lightroom-mcp-darwin-arm64
-   ```
+3. **Verify plug-in startup & external auth token:**
+   - Restart Lightroom Classic (using an **isolated test catalog** first—see [Manual Verification Checklist](./docs/WINDOWS_MANUAL_TEST_CHECKLIST.md)).
+   - Open **File -> Plug-in Manager... -> Lightroom MCP** and confirm status is **Installed and running** on `127.0.0.1:58763` (request) and `127.0.0.1:58764` (response).
+   - The plug-in automatically writes a 256-bit localhost token outside the repository at:
+     `%USERPROFILE%\.config\lightroom-mcp\token`
+   - *Windows Hyper-V / WinNAT Port Note:* If Windows reserves ports `58763`–`58764` (`netsh int ipv4 show excludedportrange protocol=tcp`), choose two open ports in Plug-in Manager and set `LIGHTROOM_MCP_REQUEST_PORT` and `LIGHTROOM_MCP_RESPONSE_PORT`.
 
-</details>
-
-<details>
-<summary><b>Install the Lightroom plugin manually (any client)</b></summary>
-
-If you'd rather drop the plugin in by hand:
-
-1. Download the matching zip from the [latest release](https://github.com/Automaat/lightroom-mcp/releases/latest):
-   - Mac: `LightroomMCP-macos.lrplugin.zip`
-   - Windows: `LightroomMCP-windows.lrplugin.zip`
-2. Unzip it. You get a folder called `LightroomMCP.lrplugin`.
-3. Move that folder into Lightroom's Modules folder:
-   - **Mac:** `~/Library/Application Support/Adobe/Lightroom/Modules/`
-   - **Windows:** `%APPDATA%\Adobe\Lightroom\Modules\`
-   - (If the `Modules` folder doesn't exist, create it.)
-4. Restart Lightroom → **Plug-in Manager** → **Start Server**.
-
-</details>
+4. **Configure external untracked directory (`%APPDATA%\zorya-lightroom-ai`):**
+   - Runtime style profile: `%APPDATA%\zorya-lightroom-ai\style-profile.json` (auto-seeded from `config\style-profile.default.json`).
+   - Local XMP preset index: `%APPDATA%\zorya-lightroom-ai\user-presets-index.json`.
+   - Optional model router config: `%APPDATA%\zorya-lightroom-ai\router.json` (or environment variables `OLLAMA_HOST`, `GEMINI_API_KEY`, `GROQ_API_KEY`). **Never commit API keys or tokens into the repository.**
 
 ---
 
-## Something not working?
+## Safety Modes: Read-Only & Allowed-Catalog Lock
 
-1. Open Lightroom → **File → Plug-in Manager → Lightroom MCP → Show Status**. Both sockets should say `connected: true`. If not, click **Start Server**.
-2. Make sure you **fully quit and reopened Lightroom** after install (Cmd+Q on Mac, Alt+F4 on Windows). "Reload Plug-in" alone is not enough.
-3. See [Troubleshooting](#troubleshooting) below for specific errors.
-
-## Tools
-
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
-
-Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
-
-Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Read tools are not checked, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
-
-The Develop toolset includes presets, settings, snapshots, virtual copies, style summaries, Lens Blur, Denoise and Remove spots. The masks toolset includes all local mask tools. The table below lists every tool, including opt-in tools.
-
-| Tool | What it does |
-| --- | --- |
-| `search_photos` | Search by filename, keywords, rating, date, camera, lens, ISO, focal length (mm), flag, color label, edited status, file type or folder; filters intersect. |
-| `get_selected_photos` | Photos selected in Lightroom (or filmstrip). |
-| `get_photo_metadata` | Keywords (names and full paths), EXIF, GPS, IPTC location and copyright for one `photo_id` or up to 100 `photo_ids`. Batch results return `photos` in request order and `missing` identifiers. Pass `sections: ["developSettings"]` to include develop settings for each (or `develop_groups`, such as `["transform", "crop", "upright"]`, for only those groups), or `["masks"]` for the saved masks (count, per-mask components and, for AI masks, whether Lightroom has finished computing them) without opening Develop. |
-| `summarize_develop_settings` | Read-only medians and ranges of numeric Develop settings by camera and ISO (1–400, 401–1600, 1601–6400, 6401+, unknown). Rating ≥4 by default; optional exported filter intersects rating. Reads up to 200 photos; reports matched/scanned/truncated and settings omitted to keep each group under 6,000 characters. Excludes crop, perspective and white balance. |
-| `get_photo_preview` | JPEG preview of one photo (raw files too), optionally cropped to a rendered-frame region. `size: "cull"` requests 512 for culling; `"detail"` requests 1024 for inspecting details. Numeric sizes 64–2048 and the default 512 remain supported. `save_to` writes the JPEG into a folder and returns its path instead of the image. Lightroom's cached preview can fail with `error loading thumb` for minutes after a Develop change; `render: "export"` renders the current settings through an export instead (about 2 s). Lightroom lists that export in the photo's History, so it only runs when asked, and it is refused for photos with AI masks, whose export can open a blocking dialog. |
-| `get_photo_previews` | Up to 20 ordered JPEG thumbnails with per-photo errors and partial timeout results; `save_to` writes them into a folder instead. |
-| `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos; errors stay with each photo. |
-| `find_duplicate_groups` | Find near-duplicate and burst groups using JPEG dHash and raw capture time (up to 100 photos; defaults 5 s / 10 bits; 25 s partial-result budget) |
-| `set_gps` | Set the GPS position (decimal degrees) of photos. |
-| `set_location` | Set the IPTC location (sublocation, city, state, country, ISO code) of photos. |
-| `set_ai_metadata` | Store or clear private AI scores (0–100) and reasons (up to 1024 characters). |
-| `get_ai_metadata` | Read private AI scores and reasons for up to 1000 photos in one batch. |
-| `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
-| `get_catalog_info` | Path and name of the open catalog and the Lightroom version (`major`, `minor`, `revision`, `build`). |
-| `list_folders` | Catalog folders in tree order, with full paths and direct photo counts (paginated). |
-| `get_folder_photos` | Photos by full folder path, optionally including subfolders (paginated). |
-| `resolve_photo_ids` | Map up to 5000 file names to photo IDs in one call, across the catalog or one folder (optionally with subfolders). Matching ignores ASCII case and Unicode normalization (NFC or NFD); virtual copies are skipped unless `include_virtual_copies` is true. Returns `resolved`, `ambiguous` (names several photos share) and `missing`. |
-| `list_collections` | All collections and collection sets. |
-| `create_smart_collection` | Save `search_photos` filters as a smart collection; requires a filter and supports parent collection set paths. |
-| `create_collection` | New collection, optionally inside a collection set path (`Trips / 2026`); missing sets are created. |
-| `add_to_collection` | Add photos to a collection, by name or by its `list_collections` path. |
-| `get_collection_photos` | Photos in a collection, regular or smart (paginated). Set `include_revision: true` to request `uuid`, `lastEditTime` (seconds since 2001-01-01 UTC) and `editCount` when available. Rapid edits can share a count. This option does not enable file paths. |
-| `remove_from_collection` | Remove photos from a collection (they stay in the catalog). |
-| `delete_collection` | Delete a collection (its photos stay in the catalog). |
-| `delete_collection_set` | Delete a collection set; one with contents needs `delete_contents: true` (photos stay in the catalog). |
-| `set_keywords` | Add or remove keywords on photos, by name or by hierarchy path (`Places\|Europe\|Paris`). |
-| `remove_keyword_subtree` | Detach a parent keyword and its descendants from selected photos, or explicitly from the whole catalog. Keyword nodes stay in the catalog. |
-| `list_keywords` | The keyword hierarchy as full paths, with synonyms. |
-| `rename_keyword` | Rename a keyword everywhere it is used. |
-| `set_keyword_synonyms` | Replace, add or remove a keyword's synonyms; reads the stored list back. |
-| `undo_last_step` | Undo one step in Lightroom’s shared history with `confirm: true`; this includes user and other plug-in actions. |
-| `set_rating_and_flag` | Set a 0-5 star rating, a pick flag (`pick`, `reject`, `none`), or both in one write. |
-| `remove_photos_from_catalog` | Remove up to 100 specified photos from the catalog with `confirm: true` (Lightroom Classic 14.3+). Files stay on disk; catalog edits and metadata are lost. Selects in the photos' folders (All Photographs if one is not found), retrying for up to 30 s on large catalogs. Restores module, sources and surviving selection; Library remains in grid view. Include all virtual copies when removing a master. |
-| `set_color_label` | Set a red, yellow, green, blue or purple label, or clear it. |
-| `import_photos` | Import a file or folder into the catalog. A JPEG with a non-DNG raw file of exactly the same name stays the raw's sidecar unless `separate_jpegs` is set. Files already in the catalog are counted and left unchanged. |
-| `export_photos` | Export with format / quality / maximum width and height, or with a saved export preset. `settings` sets other export-dialog values (file naming, metadata, color space, bit depth, output sharpening, DNG options), keyed as in `.lrtemplate` files without `LR_`. `photos_per_session` (1-50, default 1) renders several photos in one export session, which is faster; a cancel then waits for the running session. One export runs at a time. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. |
-| `list_export_presets` | List saved export presets and whether `export_photos` can use them. `include_settings: true` adds each usable preset's values that `export_photos` `settings` accepts. |
-| `export_photo_metadata` | Write metadata (incl. keyword paths) for many photos, or the selection, to a JSON file. |
-| `list_develop_presets` | Discover presets and plugin checkpoints by name (`query`) or exact `folder`, with `limit` (default 100) and `offset`. Returns `name`, `folder`, `scope`, `uuid`, total `count` and `has_more`; use `get_develop_preset` for `file`. |
-| `get_develop_preset` | Read settings and backing-file metadata for one exact preset. |
-| `compare_develop_presets` | Diff an approved historical preset against a candidate. |
-| `create_develop_preset` | Capture explicit settings from a photo, or build them from a `values` object checked like `set_develop_settings`, as a versioned plugin checkpoint. |
-| `export_develop_preset` | Copy a custom/checkpoint preset backing file without overwriting. |
-| `export_develop_settings` | Write the Develop settings of up to 3000 photos, or only the listed `keys`, to one JSON file, keyed by SDK name. Returns counts and missing IDs, not the settings. Refuses an existing file unless `overwrite` is true. |
-| `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
-| `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
-| `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
-| `set_develop_settings` | Write SDK setting key/values directly on one photo, or different settings on up to 100 photos in one write with `items`. |
-| `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
-| `set_lens_blur` | Set Lens Blur controls after enabling depth computation; validates runtime ranges and saved readback, then restores the view. |
-| `get_develop_range` | Read Lightroom's minimum, maximum and current value for 1–50 Develop sliders on one photo, since ranges differ between raw and non-raw photos (white balance is in kelvin on a raw photo, -100 to 100 otherwise). An unknown name gets its own error; a `*2012` name Lightroom rejects is retried without the suffix. Briefly opens the photo in Develop and restores the view. |
-| `set_process_version` | Set photos to Version 1–6 with confirmation; refuses masked-photo downgrades and reports previous/actual versions. |
-| `set_crop` | Set a straight crop from left/top/right/bottom edges as the photo is displayed (0–1 of the full frame after Transform, or of the current crop with `relative_to: "current"`). Edges must be at least 0.01 apart. Converts to Lightroom's stored frame for rotated photos, sets the crop angle to 0, restores the previous crop if Lightroom does not keep it (one `set_crop` per photo at a time), and returns the crop size in pixels. |
-| `set_upright_guides` | Turn on Guided Upright from 2–4 guides drawn along edges that should be vertical or horizontal (points as displayed, with no Transform: Upright off, Transform sliders at 0, no crop). Replaces existing guides and briefly opens Develop so Lightroom computes the correction. Fails and restores the previous Upright settings, including the previous Guided correction, if the guides do not read back or no correction is computed. `get_photo_metadata` shows the saved guides (stored frame) and whether a Guided correction is saved in a read-only `upright` group. Lightroom keeps guides in the frame before lens corrections, so with a lens profile on, guides measured on a corrected preview are drawn further from the centre (about 0.8% on the tested Sony FE 35mm F1.4 GM, where the correction stayed within about 0.1°). `items` applies guides to up to 50 photos in one Develop session, continuing past failures. A Guided request that gets no correction is repeated before the call fails (2 of 140 live writes needed the second request); it works with Lightroom's window visible behind other apps. |
-| `list_develop_snapshots` | List a photo’s saved develop snapshots. |
-| `create_develop_snapshot` | Save current develop settings; set `replace` to update an existing name. |
-| `create_virtual_copies` | Create named virtual copies of up to 25 photos; return master and copy IDs and restore selection. |
-| `apply_develop_snapshot` | Restore a saved develop snapshot. |
-| `delete_develop_snapshot` | Delete one saved develop snapshot. |
-| `apply_auto_adjustments` | Apply Lightroom Auto Tone, Auto White Balance, or both, restoring the Develop view afterwards. |
-| `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Checks that crop, Upright, masks, grayscale and the basic tone sliders were cleared, resetting once more if not; a photo that keeps them is reported `unchanged` with the kept settings and the call fails. Recover edits through Lightroom History. |
-| `apply_denoise` | Turn on AI Denoise at an amount (LrC 15+); drives the Develop module photo by photo. |
-| `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
-| `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |
-| `delete_spot` | Delete one Remove spot by index with `confirm: true` |
-| `list_masks` | List a photo's masks with their ids, names, hidden state and component tools, and the stored range of each range mask tool, including the color sample's l, a and b (LrC 11+); briefly opens the photo in Develop. |
-| `create_gradient_mask` | Place a linear or radial gradient mask from normalized image coordinates, as a new mask or a component of one; optional `adjustments` sets a new mask's sliders in the same call (cannot combine with `mask_id`); guarded write, LrC 15.6 or 16.0 only; briefly opens the photo in Develop. |
-| `update_gradient_mask` | Move or reshape an existing linear or radial gradient by tool id; same guarded write. |
-| `create_brush_mask` | Paint a brush mask from strokes (points in normalized image coordinates, radius, flow, feather, density, erase), as a new mask or a component of one; optional `adjustments` sets a new mask's sliders in the same call (cannot combine with `mask_id`); guarded write, LrC 15.6 or 16.0 only; briefly opens the photo in Develop. |
-| `add_brush_strokes` | Paint more strokes into an existing brush by tool id; same guarded write. |
-| `create_range_mask` | Create a luminance, color or depth range mask (one color sample point given as Lightroom's own l, a and b, which `list_masks` reads from a color range made in Lightroom, not as sRGB, or copied from an existing color range with `copy_sample_from`; depth needs a photo with device depth such as an iPhone Portrait HEIC and LrC 15.6), as a new mask or an add/subtract component of one; optional `adjustments` sets a new mask's sliders in the same call (cannot combine with `mask_id`); guarded write, LrC 15.6 or 16.0 only; briefly opens the photo in Develop. |
-| `delete_masks` | With `photo_id`, delete masks or components by id, or all masks (LrC 11+); unknown ids delete nothing; briefly opens Develop. With only `photo_ids`, delete empty masks from up to 1000 photos without opening Develop or changing selection (LrC 14+). |
-| `set_mask_adjustments` | Change any subset of a mask's local sliders (`local_Exposure`, `local_Contrast`, ...) by mask id; out-of-range values are rejected before anything is written (LrC 11+); briefly opens the photo in Develop. |
-| `get_mask` | Read local adjustments, curves and Point Color in one Develop session; optional `kinds` selects `adjustments`, `curves` or `point_colors` (default all). Returns supported kinds and named errors for unsupported versions. |
-| `invert_mask` | Invert a mask by id, in place or as an inverted copy that keeps the original (LrC 11.4+); briefly opens the photo in Develop. |
-| `create_mask` | Create Subject/Sky/Background masks (LrC 11+) with optional adjustments, or People parts/Landscape categories (guarded LrC 15.6 or 16.0 / process 15.4) with `type: "people", parts: [...]` or `type: "landscape", categories: [...]`. Returns mask ids; missing AI parts leave no new masks. People/Landscape reject `adjustments`; use `set_mask_adjustments` afterwards. A single person cannot be chosen. |
-| `create_mask_batch` | Add the same Subject, Sky or Background mask with the same adjustments to up to 200 photos, each mask recomputed for its own photo; opens only the first photo in Develop; guarded write, LrC 15.6 or 16.0 only. |
-| `set_mask_curves` | Set a mask's local tone curve per channel (main, red, green, blue) by mask id (LrC 12.3+); briefly opens the photo in Develop. |
-| `edit_mask_point_colors` | Add, update, delete or clear a mask's local Point Color swatches by mask id (LrC 13.2+); briefly opens the photo in Develop. |
-| `combine_mask` | Add, subtract or intersect a Subject, Sky or Background component on an existing mask by id and get the component's id (LrC 11+); briefly opens the photo in Develop. |
-
-Full schemas and parameter docs: [`server/src/list-tools-handler.ts`](server/src/list-tools-handler.ts).
-
-AI scores and reasons stay in the catalog's private plug-in metadata. They do
-not appear in the Metadata panel, searches, keywords, IPTC, XMP, or exports.
-`set_ai_metadata` leaves omitted fields unchanged; pass `""` to clear a score
-or reason. `get_ai_metadata` omits unset fields and reports missing photo IDs.
-The initial provider schema is version 1: `aiScore` and `aiReason` are strings
-(the tools convert the score to and from an integer). Changes to these
-persistent field definitions require a schema version bump and migration;
-incompatible field changes also require a field version bump.
-
-`copy_develop_settings` and `apply_develop_preset` accept `dry_run: true` to
-preview without writes or AI recomputation. Replies include per-setting totals
-and detail for at most five targets. `detail_truncated` flags omitted detail;
-`missing_count` and one-based `missing_indices` identify missing inputs when
-`missing_truncated` limits their path detail.
-
-`apply_develop_preset` and `copy_develop_settings` write 10 photos per catalog
-transaction and report progress between transactions. A cancel stops at the
-next boundary and skips the AI mask pass; the reply has `complete: false` and
-`remaining_ids`. Apply the preset again only to `remaining_ids`: applying it
-again to a photo it already changed stacks that photo's masks.
-
-Preset previews compare only declared settings whose current values the SDK
-exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
-unreadable values excluded from the diff. `unknown_effects` lists effects that
-remain unpredicted: SDK-generated values such as `GrainSeed` and preset
-bookkeeping. This preview does not predict the complete result of applying a
-preset.
-
-### First-pass cull workflow
-
-Use vision as a first-pass reject filter for clear blur, closed eyes, missed
-focus and near-duplicates. Leave star ratings of the surviving photos to the
-user; thumbnails do not reliably distinguish a four-star photo from a five.
-
-1. Collect photo IDs with `search_photos`. Read existing flags and labels with
-   `get_photo_metadata`, and private reasons with `get_ai_metadata`.
-2. Call `get_photo_previews` with at most 20 IDs at a time. The default minimum
-   edge is 256 pixels; returned JPEGs have no edge over 2000 pixels and share an
-   8 MiB byte budget. Text maps each `requested_id` to its 1-based `image_index`.
-   Inspect errors separately. Retry `remaining_ids` when `complete` is false.
-3. Propose rejects with a reason per photo and show the list to the user before
-   writing. Keep uncertain shots for review; do not reject them automatically.
-4. For approved clear failures, call `set_rating_and_flag` with `flag: "reject"`. Mark
-   uncertain photos with `set_color_label` using `label: "yellow"` for
-   “needs a look”. Preserve existing labels unless the user approves replacing
-   them. Store each decision's reason with `set_ai_metadata` in its `reason`
-   field (private plug-in field `aiReason`), never as keywords.
-5. Verify flags and labels with `get_photo_metadata`, and reasons with
-   `get_ai_metadata`. Undo a reject with `set_rating_and_flag` and `flag: "none"`;
-   restore the previous label and reason when undoing the whole decision.
-
-This workflow deletes nothing and removes no photos from the catalog.
-
-### Iterative preset workflow
-
-Use a representative photo or virtual copy rather than a master edit:
-
-1. Read an approved historical preset with `get_develop_preset`.
-2. Apply bounded setting changes to the representative and export a Lightroom-rendered JPEG.
-3. Create a uniquely named checkpoint such as `John Warm v4` with `create_develop_preset`.
-4. Compare it with the approved preset using `compare_develop_presets`.
-5. Repeat the render/inspect cycle; export the accepted checkpoint with `export_develop_preset`.
-
-To save values computed elsewhere without a scratch photo, pass `values` (for example `{"Temperature": 5200, "Exposure2012": -0.3}`) instead of `photo_id` and `settings`; the keys and ranges are checked as in `set_develop_settings`.
-
-`create_develop_preset` uses Adobe's plugin preset API. These checkpoints are intentionally hidden from the Develop panel and are listed with `scope: "plugin"`. They are versioned instead of overwritten. `export_develop_preset` refuses existing destinations and preserves the backing file format Lightroom supplies. Built-in presets without a backing file cannot be exported.
-
-### Point curves
-
-`set_develop_settings` accepts Lightroom's composite and per-channel point curve
-keys: `ToneCurvePV2012`, `ToneCurvePV2012Red`, `ToneCurvePV2012Green`, and
-`ToneCurvePV2012Blue`. Each value is a flat list of 2 to 32 input/output pairs.
-Values are integers from 0 to 255, inputs must be strictly increasing, and each
-curve must start at input 0 and end at input 255.
-
-```json
-{
-  "photo_id": "283615",
-  "settings": {
-    "ToneCurveName2012": "Custom",
-    "ToneCurvePV2012": [0, 0, 40, 25, 128, 132, 220, 240, 255, 250],
-    "ToneCurvePV2012Blue": [0, 0, 64, 58, 192, 198, 255, 255]
-  }
-}
-```
-
-## Scope, write safety and limits
-
-### Your local Classic catalog
-
-This server works with the catalog open in Lightroom Classic on your computer through a Lightroom plug-in. Use it to organize photos, adjust edits and masks, and export Lightroom-rendered images. Lightroom Classic must be running. See [How it works](#how-it-works) for the connection and [Security](#security) for local access and authentication.
-
-### Safeguards when changing photos
-
-- Deleting a collection with `delete_collection` keeps its photos in the catalog ([collection handler](plugin/LightroomMCP.lrplugin/HandlerCollections.lua)).
-- `delete_collection_set` refuses a set with collections or sets inside unless `delete_contents` is true; then it deletes each of them explicitly before the set, and photos stay in the catalog. `deleted_sets` counts the sets inside it, not the set itself.
-- Mask tools that write Lightroom's undocumented mask format check the Lightroom version, the photo's process version and the format of existing masks before writing. They read the result back and attempt to restore the previous masks if it differs; an unconfirmed restoration is reported as an error. These checks live in [GuardedMaskWrite.lua](plugin/LightroomMCP.lrplugin/GuardedMaskWrite.lua). They apply to those mask writes, not to every edit.
-- Connections require the local token described in [Security](#security), checked by [PluginInfoProvider.lua](plugin/LightroomMCP.lrplugin/PluginInfoProvider.lua).
-
-### What Lightroom's plug-in SDK does not expose
-
-The SDK is Adobe's interface for plug-ins. Its [reference](https://lrc.mcor.dev/) provides no documented calls for these operations:
-
-- Reading raw sensor histograms, individual pixel data or detected face regions. `get_photo_stats` measures the rendered JPEG preview; `get_photo_preview` returns that image for visual inspection.
-- Running an HDR or panorama merge; producing a print or book; creating or editing a slideshow. The SDK does support [slideshow playback](https://lrc.mcor.dev/modules/LrSlideshow.html), but this server has no playback tool.
-- Running Super Resolution or Raw Details through a documented call.
-- Stack create or unstack operations on photos already in the catalog, or auto-stacking. The SDK's import operation can add a new photo to a stack.
-- Folder create, move or delete operations in the catalog, or catalog open or close operations. Importing photos and managing collections are separate operations.
-- Spot creation with the healing tools; Assisted Culling; Dust Removal; or Render to DNG.
-- Running an HTTP server inside the plug-in. The connection uses the SDK's sockets instead; see [How it works](#how-it-works).
-
-Pixel-based AI edits have another limit: copying a table of develop settings does not copy their generated image data. Since Lightroom Classic 15.0, Lightroom stores heavy edits, including AI edits, in [`.acr` sidecars when saving metadata to files](https://helpx.adobe.com/lightroom-classic/help/create-xmp-acr-files.html). Copying develop-settings tables alone does not transfer those sidecar contents.
-
-## How it works
-
-```
-┌─────────────┐    stdio    ┌──────────────────┐  TCP :58763 →   ┌──────────────────┐
-│  AI client  │ ◄─────────► │   MCP server     │ ──────────────► │ Lightroom plugin │
-│ (Claude/    │             │  (Node TCP)      │ ←────────────── │   (LrSocket)     │
-│  Codex/...) │             └──────────────────┘   ← TCP :58764  └──────────────────┘
-└─────────────┘                                                           │
-                                                                          ▼
-                                                                catalog:withReadAccessDo
-```
-
-Plugin binds two `LrSocket` servers on localhost (`58763` request, `58764` response). Server connects as TCP client. Frame: line-delimited JSON, `\n` terminator. Auto-reconnect on both sides. Same dual-port pattern as MIDI2LR.
-
-## CLI reference
-
-```
-lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
-lightroom-mcp install-plugin     Copy bundled plugin into Lightroom Modules folder
-lightroom-mcp --help | --version
-```
-
-Options override the matching env var:
-
-| Option | Env var | Purpose |
+| Environment Variable / Flag | Default on Launch | Behavior |
 | --- | --- | --- |
-| `--toolsets <list>` or `--toolsets=<list>` | `LIGHTROOM_MCP_TOOLSETS` | Same values as the env var. |
-| `--read-only` or `--read-only=<value>` | `LIGHTROOM_MCP_READ_ONLY` | Bare flag means `true`; values as for the env var. |
+| `LIGHTROOM_MCP_READ_ONLY` / `--read-only` | **`true`** | Hides all write tools and refuses file-writing preview options (`save_to`, `render="export"`). |
+| `LIGHTROOM_MCP_ALLOWED_CATALOGS` | **Locked (no writes)** | Even when `LIGHTROOM_MCP_READ_ONLY=false`, every write is refused until `LIGHTROOM_MCP_ALLOWED_CATALOGS` lists the exact absolute `.lrcat` file or parent folder (semicolon-separated on Windows). |
+| `LIGHTROOM_MCP_TOOLSETS` / `--toolsets` | `core` | Enable `core,develop,masks` or `all` when running Develop recipes and SDK masks. |
 
-At startup the server logs the toolsets, read-only state and ports it uses to stderr, each marked as coming from a flag, an env var or the default.
-
-Env vars:
-
-| Var | Default | Purpose |
-| --- | --- | --- |
-| `LIGHTROOM_MCP_REQUEST_PORT` | `58763` | Plugin request port. |
-| `LIGHTROOM_MCP_RESPONSE_PORT` | `58764` | Plugin response port. |
-| `LIGHTROOM_MCP_TOOLSETS` | `core` | Comma-separated `core`, `develop`, `masks`, or `all`; core is always enabled. |
-| `LIGHTROOM_MCP_READ_ONLY` | `false` | `true` or `1` hides and refuses write tools; `false`, `0`, unset or empty disables the switch. Values are case-sensitive and surrounding whitespace is ignored. Invalid values fail startup. |
-| `LIGHTROOM_MCP_ALLOWED_CATALOGS` | unset | Catalog files, folders or `*`/`?` patterns separated by `;` or new lines. When set, write tools, `save_to` and `render: "export"` are refused unless the open catalog matches an entry. Relative entries fail startup. |
-| `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
-| `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
-
-If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
-
-## Security
-
-The plugin generates a 256-bit token in `~/.config/lightroom-mcp/token` on **Start Server**. The MCP server attaches it to every request. Localhost-only — no remote attack surface.
-
-## Develop
-
-```bash
-mise install                        # tools (node, bun, lua + luarocks, selene)
-mise run install                    # npm ci
-mise run build                      # tsc
-mise run test                       # jest
-mise run mcpb                       # build .mcpb bundle
-mise run binary                     # build single-file binaries via Bun
-mise run lua:lint                   # selene-lint the Lua plugin
-mise run lua:test                   # busted specs for the Lua plugin
+To unlock writes **strictly** for an isolated Windows test catalog:
+```powershell
+$env:LIGHTROOM_MCP_READ_ONLY = "false"
+$env:LIGHTROOM_MCP_ALLOWED_CATALOGS = "C:\ZoryaScratch\Catalog\ZoryaTest.lrcat"
+node dist/index.js --toolsets all
 ```
 
-Repo layout:
+---
 
-- `server/` — TypeScript MCP server (ESM, NodeNext).
-- `plugin/LightroomMCP.lrplugin/` — Lua plugin loaded by Lightroom Classic.
-- `mcpb/manifest.json` — `.mcpb` bundle manifest.
-- `scripts/build-mcpb.mjs` — pack the .mcpb.
-- `scripts/build-binary.mjs` — Bun `--compile` per-target binaries.
-- `manual-test.mjs` — direct TCP probe (bypasses MCP).
+## Preset Library, Licensing Rules & Import Guide
 
-## Adding a new tool
+> **Core Licensing Principle:** *Free to use does NOT mean free to redistribute.*
 
-1. Add a new `Handler*.lua` under `plugin/LightroomMCP.lrplugin/`.
-2. Register it in the `DISPATCH` table in `PluginInfoProvider.lua`.
-3. Add a contract entry in `server/src/tool-contracts.ts`.
-4. Declare any new LR globals in `lightroom.yml` (selene std).
+Every preset record in Zorya carries 11 required metadata fields: `name`, `source`, `license`, `redistribution_allowed`, `commercial_use_allowed`, `intended_scene`, `skin_tone_risk`, `color_risk`, `grain`, `contrast`, and `recommended_amount` (`min`, `default`, `max`).
 
-## Troubleshooting
+### 1. Lightroom Classic Installed & Adobe Built-in Presets (Preferred Runtime Source)
+- Discovered dynamically at runtime via `list_develop_presets` and `get_develop_preset`.
+- Marked `source: "lightroom-installed"`, `redistribution_allowed: false`. Adobe preset files are **never** copied or redistributed.
 
-- **`failed to open localhost:58763` after Reload Plug-in** — old async task still owns the port. Quit Lightroom (Cmd+Q on macOS / Alt+F4 on Windows) and reopen.
-- **`failed to open localhost:58763` on Windows with nothing else using the port** — Windows may reserve the port: Hyper-V and WinNAT reserve port ranges that can move between boots. Run `netsh int ipv4 show excludedportrange protocol=tcp`; if a listed range covers 58763 or 58764, pick two free ports outside it. Enter them in **Plug-in Manager → Lightroom MCP**, click **Stop Server**, then **Start Server**, and set `LIGHTROOM_MCP_REQUEST_PORT` and `LIGHTROOM_MCP_RESPONSE_PORT` to the same values in your MCP client config.
-- **Server not running right after Lightroom starts** — Lightroom Classic runs the plugin's start-up script only once its window is first brought to the front, even with `LrForceInitPlugin`. Seen on LrC 15.6 macOS: launched in the background (`open -g`), the plugin did nothing for 90 s and started the moment the window was activated. A Lightroom opened hidden (a login item set to hide, `open -g`, a script) therefore has no server until you switch to it once. The plugin log shows `Plugin initialized, auto-start on` when the script runs.
-- **Plugin not connected** — the server now self-restarts after a Reload Plug-in that tore down a running instance. If it's still stopped, click **Start Server** in Plug-in Manager; it reconnects within ~1s.
-- **Lightroom never finishes quitting while an MCP client is connected** — fixed by registering an `LrShutdownApp` script (`PluginShutdown.lua`) that stops the server loop before Lightroom closes the listeners. Without it the loop took the closed request listener for a catalog switch and rebound it; the still-running client reconnected at once and kept Lightroom in quit until the client exited. `LrShutdownApp` requires the script to return a table whose `LrShutdownFunction` calls Lightroom's `doneFunction`; the script does that at once, so the shutdown dialog stays at most a brief flash.
-- **Timeout errors** — handler may be scanning a large catalog without filters; add `rating`, `filename`, `keywords`, or date filters to narrow.
-- **Timeout on a Develop or mask tool** — Lightroom may be showing a dialog such as "No sky detected" or AI Updates, which blocks every later Develop call. The plug-in cannot close it; click OK in Lightroom, then retry. The timeout error for a `develop` or `masks` tool ends with this hint.
-- **macOS "cannot be opened because the developer cannot be verified"** (binary path) — `xattr -d com.apple.quarantine /path/to/binary`. Or right-click → Open the first time.
-- **Windows SmartScreen blocks the .exe** — More info → Run anyway.
+### 2. User-Provided Local XMP Folder Import (`index-presets`)
+- Point Zorya at any local folder of `.xmp` presets you legally own or downloaded:
+  ```powershell
+  node dist/index.js index-presets "C:\Users\Pedro\Documents\MyLightroomPresets"
+  ```
+- Zorya parses each `.xmp` and writes **only** preset metadata and local file paths to `%APPDATA%\zorya-lightroom-ai\user-presets-index.json` (strictly outside the repository). Never commit personal `.xmp` files.
 
-Logs:
+### 3. Bundled Curated MIT Open-Source Presets (`presets/bundled/emulsion-mit/`)
+- Verified **MIT License** (`Copyright (c) 2026 peva3`) from [`peva3/EmulsionPresets`](https://github.com/peva3/EmulsionPresets) (`peva3/Lightroom-Presets`).
+- Curated 6-preset starting pack: **Kodak Portra 160**, **Kodak Portra 400**, **Fujifilm Pro 400H**, **Kodak Gold 200**, **Fujifilm Classic Chrome**, and **Kodak Tri-X 400**, with full license and attribution preserved in `presets/bundled/emulsion-mit/LICENSE`.
 
-| Component | macOS | Windows |
-| --- | --- | --- |
-| Plugin | `~/Documents/LrClassicLogs/LightroomMCP.log` | `%USERPROFILE%\Documents\LrClassicLogs\LightroomMCP.log` |
-| Claude Desktop | `~/Library/Logs/Claude/mcp*.log` | `%APPDATA%\Claude\Logs\mcp*.log` |
+### 4. Optional Free Commercial-Use External Packs (Documented Only — Never Bundled)
+The following third-party preset makers offer free packs that permit photographic use under their own terms while **prohibiting file redistribution**. Download directly from their official sites into your local presets folder and index locally with `index-presets`—**never bundle, re-upload, or commit their `.xmp` files** (Zorya's license gate automatically blocks redistribution):
+- **Lu's Art Factory** (subject to author's license terms)
+- **Preseton** (subject to author's license terms)
+- **Cinemora** (subject to author's license terms)
+- **PSD Stack — Fuji 400H** (subject to author's license terms)
+- **Luke Taylor — Portra 400 v2** (subject to author's license terms)
 
-The plugin resolves its log path via the OS (`LrPathUtils`), so on Windows with
-OneDrive-redirected Documents the file follows the redirect. The exact resolved
-path is shown as **Log file:** in Plug-in Manager → **Show Status** — use that if
-the table path above is empty.
+### Honest Preset Amount Handling (Lightroom Classic SDK Limit)
+Lightroom Classic's Lua SDK `LrPhoto:applyDevelopPreset(preset)` does **not** expose an `amount` parameter. Zorya never mocks SDK capabilities:
+- At `amount = 100%` on an installed Lightroom preset, `apply_develop_preset` is used directly.
+- At `amount != 100%` (or for external `.xmp` presets), Zorya linearly interpolates allowlisted scalar Develop sliders against the photo's baseline settings within validator bounds, and explicitly refuses non-100% scaling (`SDK_PRESET_AMOUNT_UNSUPPORTED`) if a preset relies on non-interpolatable point tone curves, custom LUTs, or AI mask groups.
+- After preset application, Zorya always applies photo-specific Develop corrections for exposure, white balance, skin tones, local contrast, color harmony, sharpening, noise control, crop, and horizon.
 
-## License
+---
 
-MIT
+## Privacy Invariants
+
+- **Client Photos Are Personal Data:** Local processing (`ollama` / deterministic rubric) is the default.
+- **Explicit Per-Batch Cloud Consent:** `gemini` and `groq` calls are blocked unless an explicit `PerBatchCloudAuthorization` token is granted for that specific batch.
+- **Downscaled & Stripped Only:** Cloud vision calls enforce `max_edge <= 1280px` and strip GPS coordinates, camera serial numbers, artist/client names, keywords, captions, and filesystem paths.
+- **Editing Consent != Publishing Consent:** Cloud vision analysis never authorizes publishing, external storage, or client delivery.
+
+---
+
+## Professional Photographer Quality Rubric & Style Profile
+
+Every recipe is validated against 11 criteria before any write:
+1. **Exposure** — Balanced midtone luminance with protected highlight roll-off and open shadows.
+2. **White Balance** — Neutralizes accidental casts while respecting golden-hour or ambient mood.
+3. **Natural Skin Tones** — Protects red/orange hue & saturation and forbids negative-texture "plastic skin" blurring.
+4. **Local Contrast** — Restrained `Texture` / `Clarity2012` / `Dehaze` without halos (`Clarity2012 <= 20` on portraits).
+5. **Color Harmony** — Cohesive Vibrance/Saturation and subtle HSL separation without gamut clipping.
+6. **Sharpening** — Subject sharpening paired with `SharpenEdgeMasking` (`>= 35` on portraits).
+7. **Noise Control** — ISO-proportional luminance and color noise smoothing (`<= 75` ceiling).
+8. **Crop & Composition** — Conservative framing (`>= 35%` dimension floor) only when needed.
+9. **Horizon Leveling** — Subtle `CropAngle` straightening (`+/- 12 deg` bound).
+10. **Scene Reading** — Shoot-type & lighting diagnosis driving every slider.
+11. **Batch Consistency** — Anchor-first preset + amount per lighting/WB group, adapted per frame.
+
+---
+
+## `v1` Limits & Out of Scope
+
+Strictly **out of scope** and blocked by the local validator in `v1`:
+- Generative fill, face swap, AI person/object removal, or facial/body reshaping.
+- Automatic publishing, social uploads, or client gallery delivery.
+- Editing real production catalogs without an isolated backup/allowlist.
+- Lightroom Cloud (non-Classic) or unexposed Lightroom Classic SDK mask APIs.
+
+---
+
+## Guided Windows Manual Test Checklist (Isolated Test Catalog Only)
+
+Follow the complete step-by-step Windows verification guide in **[`docs/WINDOWS_MANUAL_TEST_CHECKLIST.md`](./docs/WINDOWS_MANUAL_TEST_CHECKLIST.md)** using a fresh scratch catalog (`C:\ZoryaScratch\Catalog\ZoryaTest.lrcat`). **Never test against a real client catalog.**
+
+---
+
+## License & Attribution
+
+Released under the **[MIT License](./LICENSE)**.
+- Upstream Lightroom Classic MCP bridge & Lua plug-in: **[`Automaat/lightroom-mcp`](https://github.com/Automaat/lightroom-mcp)** — Copyright (c) 2026 Marcin Skalski (MIT License).
+- Bundled curated open-source film presets (`presets/bundled/emulsion-mit/`): **[`peva3/EmulsionPresets`](https://github.com/peva3/EmulsionPresets)** — Copyright (c) 2026 peva3 (MIT License).
+- Full notices: **[`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)**.

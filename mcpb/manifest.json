@@ -372,13 +372,13 @@
       "type": "boolean",
       "title": "Read-only mode",
       "description": "List and accept only read tools from the enabled toolsets. File exports are blocked. Restart the server after changing this setting.",
-      "default": false,
+      "default": true,
       "required": false
     },
     "allowed_catalogs": {
       "type": "string",
       "title": "Allowed catalogs for writes",
-      "description": "Leave empty to allow writes to any catalog. Otherwise, catalog files, folders or * and ? patterns separated by ; and writes are refused unless the open catalog matches one. A folder allows every catalog inside it. Read tools are unaffected. Restart the server after changing this setting.",
+      "description": "Leave empty to keep writes locked by default. Otherwise, catalog files, folders or * and ? patterns separated by ; and writes are refused unless the open catalog matches one. A folder allows every catalog inside it. Read tools are unaffected. Restart the server after changing this setting.",
       "default": "",
       "required": false
     },
