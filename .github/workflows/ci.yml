@@ -33,7 +33,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # PT-BR: Mantém ubuntu-latest e windows-latest (alvo Nitro 5); macos-latest removido após timeouts de fila/alocação no GitHub Actions.
+        # EN-GB: Keep ubuntu-latest and windows-latest (Nitro 5 target); macos-latest removed after GitHub Actions runner acquisition timeouts.
+        # AI-CTX: Avoids 15-minute macOS arm64 hosted runner capacity cancellations blocking PR checks.
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         working-directory: server
