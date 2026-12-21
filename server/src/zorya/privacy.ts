@@ -1,6 +1,8 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isPathInsideRepo, resolveRepoRoot } from "../token.js";
+import { assertNoNullBytes, assertNotSymlink } from "./io-guard.js";
 
 // PT-BR: Usa resolveRepoRoot() compartilhado para manter compatibilidade com Jest e ESM.
 // EN-GB: Uses shared resolveRepoRoot() to keep compatibility with Jest and ESM.
@@ -57,10 +59,33 @@ export function resolveZoryaConfigDir(env: NodeJS.ProcessEnv = process.env, plat
   return dir;
 }
 
+// PT-BR: Garante que o caminho esteja fora do repositório, bloqueando bytes nulos, symlinks e escape canônico.
+// EN-GB: Ensures a path resides outside the repository, blocking null bytes, symlinks, and canonical escapes.
+// AI-CTX: Checks both lexical resolution and nearest-existing-ancestor realpath against REPO_ROOT.
 export function assertPathOutsideRepo(candidatePath: string, label: string): string {
-  const resolved = path.resolve(candidatePath);
+  assertNoNullBytes(candidatePath, label);
+  const resolved = assertNotSymlink(candidatePath, label);
   if (isPathInsideRepo(resolved, REPO_ROOT)) {
     throw new Error(`${label} (${resolved}) must reside outside the repository (${REPO_ROOT}).`);
+  }
+  const realRepo = fs.realpathSync(REPO_ROOT);
+  let probe = resolved;
+  while (true) {
+    try {
+      const realProbe = fs.realpathSync(probe);
+      if (isPathInsideRepo(realProbe, realRepo)) {
+        throw new Error(`${label} (${resolved}) resolves inside the repository (${REPO_ROOT}).`);
+      }
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+        continue;
+      }
+      throw err;
+    }
   }
   return resolved;
 }

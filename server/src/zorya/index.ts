@@ -14,3 +14,7 @@ export * from "./roundtrip.js";
 // EN-GB: Exports the synthetic dry-run harness (no Lightroom Classic and no real catalog).
 // AI-CTX: Exposes runSyntheticDryRunHarness and runDryRunCli for tests and CLI usage.
 export * from "./dry-run-harness.js";
+// PT-BR: Exporta os guardas de E/S, symlink, traversal, limites de tamanho e XMP/XXE.
+// EN-GB: Exports I/O, symlink, traversal, size-cap, and XMP/XXE security guards.
+// AI-CTX: Exposes io-guard constants and SecurityGuardError for tests and downstream callers.
+export * from "./io-guard.js";

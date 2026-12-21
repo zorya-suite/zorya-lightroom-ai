@@ -1,6 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveRepoRoot } from "../token.js";
+import {
+  assertPathWithinBase,
+  assertSafeXmpPayload,
+  MAX_MANIFEST_JSON_BYTES,
+  MAX_XMP_BYTES,
+  readTextFileSafe,
+  SecurityGuardError,
+  writeFileSafe,
+} from "./io-guard.js";
 import { assertPathOutsideRepo, resolveZoryaConfigDir } from "./privacy.js";
 import { ALLOWLISTED_DEVELOP_BOUNDS } from "./validator.js";
 
@@ -234,6 +243,11 @@ function isIdentityCurveSequence(xmlChunk: string): boolean {
 }
 
 export function parseXmpPreset(xmlContent: string, fallbackName = "Imported Preset"): ParsedXmpPreset {
+  // PT-BR: Valida tamanho, bytes nulos e bloqueia DTD/XXE (<!DOCTYPE, <!ENTITY, SYSTEM/PUBLIC) antes do parse.
+  // EN-GB: Validates byte size, null bytes, and blocks DTD/XXE (<!DOCTYPE, <!ENTITY, SYSTEM/PUBLIC) prior to parsing.
+  // AI-CTX: Neutralizes XXE and entity expansion payloads before extracting crs:* attributes.
+  assertSafeXmpPayload(xmlContent, MAX_XMP_BYTES);
+
   if (!xmlContent.includes("<x:xmpmeta") && !xmlContent.includes("crs:")) {
     throw new Error("Invalid XMP preset file: missing x:xmpmeta or crs namespace.");
   }
@@ -255,9 +269,13 @@ export function parseXmpPreset(xmlContent: string, fallbackName = "Imported Pres
     const rawVal = match[2].trim();
     if (key in ALLOWLISTED_DEVELOP_BOUNDS && rawVal !== "") {
       const parsed = Number(rawVal);
-      if (Number.isFinite(parsed)) {
-        settings[key] = parsed;
+      if (!Number.isFinite(parsed)) {
+        throw new SecurityGuardError(
+          "SECURITY_MALFORMED_XMP",
+          `Malformed non-finite numeric value for crs:${key} in XMP.`,
+        );
       }
+      settings[key] = parsed;
     }
   }
 
@@ -337,14 +355,24 @@ export function loadBundledOpenSourcePresets(bundledDir: string = DEFAULT_BUNDLE
       `Bundled preset directory (${bundledDir}) is missing LICENSE or manifest.json; refusing to load unverified bundled presets.`,
     );
   }
-  const licenseText = fs.readFileSync(licensePath, "utf8");
+  const licenseText = readTextFileSafe(licensePath, {
+    baseDir: bundledDir,
+    maxBytes: MAX_MANIFEST_JSON_BYTES,
+    label: "Bundled preset LICENSE",
+  });
   if (!/MIT License/i.test(licenseText) || !/Permission is hereby granted, free of charge/i.test(licenseText)) {
     throw new PresetLicenseError(
       `Bundled preset LICENSE in ${bundledDir} failed MIT license verification; refusing to load.`,
     );
   }
 
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
+  const manifest = JSON.parse(
+    readTextFileSafe(manifestPath, {
+      baseDir: bundledDir,
+      maxBytes: MAX_MANIFEST_JSON_BYTES,
+      label: "Bundled preset manifest",
+    }),
+  ) as {
     presets?: Array<Record<string, unknown> & { file?: string }>;
   };
   if (!Array.isArray(manifest.presets)) {
@@ -353,11 +381,19 @@ export function loadBundledOpenSourcePresets(bundledDir: string = DEFAULT_BUNDLE
 
   return manifest.presets.map((entry) => {
     const fileName = typeof entry.file === "string" ? entry.file : "";
-    const xmpPath = path.join(bundledDir, fileName);
-    if (!fileName || !fs.existsSync(xmpPath)) {
+    if (!fileName) {
+      throw new Error(`Bundled preset manifest entry is missing file name.`);
+    }
+    const xmpPath = assertPathWithinBase(bundledDir, fileName, "Bundled preset XMP path");
+    if (!fs.existsSync(xmpPath)) {
       throw new Error(`Bundled preset XMP file missing: ${xmpPath}`);
     }
-    const parsed = parseXmpPreset(fs.readFileSync(xmpPath, "utf8"), String(entry.name ?? fileName));
+    const xmpText = readTextFileSafe(xmpPath, {
+      baseDir: bundledDir,
+      maxBytes: MAX_XMP_BYTES,
+      label: "Bundled preset XMP",
+    });
+    const parsed = parseXmpPreset(xmpText, String(entry.name ?? fileName));
     const record = validatePresetRecord({
       ...entry,
       uuid: parsed.uuid,
@@ -393,8 +429,12 @@ export function indexUserXmpFolder(opts: IndexUserXmpOptions): { indexPath: stri
 
   const presets: PresetRecord[] = [];
   for (const file of files) {
-    const fullPath = path.join(folder, file);
-    const xml = fs.readFileSync(fullPath, "utf8");
+    const fullPath = assertPathWithinBase(folder, file, "User XMP preset path");
+    const xml = readTextFileSafe(fullPath, {
+      baseDir: folder,
+      maxBytes: MAX_XMP_BYTES,
+      label: "User XMP preset",
+    });
     const parsed = parseXmpPreset(xml, path.basename(file, path.extname(file)));
     const inferred = inferRiskAndCharacter(parsed);
     const record = validatePresetRecord({
@@ -416,7 +456,10 @@ export function indexUserXmpFolder(opts: IndexUserXmpOptions): { indexPath: stri
   }
 
   fs.mkdirSync(path.dirname(indexPath), { recursive: true });
-  fs.writeFileSync(indexPath, JSON.stringify({ updated_at: new Date().toISOString(), presets }, null, 2), "utf8");
+  writeFileSafe(indexPath, JSON.stringify({ updated_at: new Date().toISOString(), presets }, null, 2), {
+    allowOverwrite: true,
+    label: "User preset index",
+  });
   return { indexPath, presets };
 }
 
