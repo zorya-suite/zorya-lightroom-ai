@@ -216,7 +216,7 @@ async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string
     dispatcher: {
       call: opts.call ?? (async () => ({ id: 'x', result: null })),
     },
-  }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false });
+  }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false, allowedCatalogs: null });
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -673,7 +673,10 @@ describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
     return { content: [{ type: 'text', text: JSON.stringify({ path: catalogPath, name: 'x', lightroom_version: { major: 15 } }) }] };
   }
 
-  async function follower(open: () => Promise<ToolResponse>, allowedCatalogs = guard, toolsets = 'all') {
+  // PT-BR: Permite passar null para testar o bloqueio explícito quando nenhuma lista é definida.
+  // EN-GB: Allows passing null to test explicit override behavior in server.test.ts.
+  // AI-CTX: Fixes TS2345 in tsconfig.test.json check where follower(..., null) is invoked.
+  async function follower(open: () => Promise<ToolResponse>, allowedCatalogs: ReturnType<typeof parseAllowedCatalogs> | null = guard, toolsets = 'all') {
     const callTool = jest.fn<ToolCaller>(async (name) => name === 'get_catalog_info'
       ? open()
       : { content: [{ type: 'text', text: 'forwarded' }] });
@@ -788,5 +791,24 @@ describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     expect(asToolResult(await client.callTool(rating)).isError).toBeFalsy();
     expect(call.mock.calls.map(([action]) => action)).toEqual(['get_catalog_info', 'set_rating_and_flag']);
+  });
+
+  it('locks writes by default when LIGHTROOM_MCP_ALLOWED_CATALOGS is unset', async () => {
+    const previous = process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS;
+    delete process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS;
+    try {
+      const callTool = jest.fn<ToolCaller>().mockResolvedValue(infoReply('/Cats/Scratch/S.lrcat'));
+      const server = createMcpServer({ callTool }, { toolsets: parseToolsets('core'), readOnly: false });
+      const client = new Client({ name: 'catalog-guard-default-lock', version: '1.0.0' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      pair = { server, client };
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      const res = asToolResult(await client.callTool(rating));
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toContain('allowed-catalog lock is enabled by default');
+      expect(callTool).not.toHaveBeenCalled();
+    } finally {
+      if (previous !== undefined) process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS = previous;
+    }
   });
 });

@@ -7,8 +7,10 @@ const NFC = 'Caf\u00e9';
 const NFD = 'Cafe\u0301';
 
 describe('parseAllowedCatalogs', () => {
-  it.each([undefined, '', '  ', ' ; \n ;'])('leaves writes unguarded for %p', (raw) => {
-    expect(parseAllowedCatalogs(raw, 'darwin')).toBeNull();
+  it.each([undefined, '', '  ', ' ; \n ;'])('locks writes by default for %p', (raw) => {
+    const guard = parseAllowedCatalogs(raw, 'darwin');
+    expect(guard.lockedByDefault).toBe(true);
+    expect(catalogAllowed(guard, '/Cats/Scratch/Scratch.lrcat')).toBe(false);
   });
 
   it.each(['Catalogs/Scratch.lrcat', './Scratch', '*.lrcat', 'C:\\Cats\\Scratch.lrcat'])(

@@ -1809,6 +1809,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
             required: ["photo_id", "settings"],
           },
         },
+        history_name: {
+          type: "string",
+          minLength: 1,
+          maxLength: 120,
+          description: "Optional Develop History step name",
+        },
       },
     },
   },

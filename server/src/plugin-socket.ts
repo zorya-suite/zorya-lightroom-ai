@@ -12,6 +12,27 @@ export interface PluginSocketOptions {
   log?: (msg: string) => void;
 }
 
+export function isLocalOrPrivateHost(host: string): boolean {
+  const trimmed = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (trimmed === "localhost" || trimmed === "127.0.0.1" || trimmed === "::1") return true;
+  if (trimmed === "0.0.0.0" || trimmed === "::" || trimmed === "") return false;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(trimmed)) {
+    return trimmed.split(".").every((octet) => Number(octet) <= 255);
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(trimmed);
+  if (ipv4) {
+    const octets = ipv4.slice(1).map(Number);
+    if (octets.some((o) => o < 0 || o > 255)) return false;
+    const [a, b] = octets;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
+  }
+  if (/^(fc|fd)[0-9a-f]{2}:/i.test(trimmed) || /^fe80:/i.test(trimmed)) return true;
+  return false;
+}
+
 export class PluginSocket {
   private socket: net.Socket | null = null;
   private connected = false;
@@ -32,6 +53,12 @@ export class PluginSocket {
     this.port = opts.port;
     this.label = opts.label;
     this.host = opts.host ?? "127.0.0.1";
+    if (!isLocalOrPrivateHost(this.host)) {
+      throw new Error(
+        `Refusing non-local/non-private plugin host "${this.host}". ` +
+          `Only localhost (127.0.0.1, ::1) or private RFC1918/RFC4193 network hosts are allowed.`,
+      );
+    }
     this.reconnectDelayMs = opts.reconnectDelayMs ?? 1000;
     this.onLine = opts.onLine;
     this.onConnect = opts.onConnect;

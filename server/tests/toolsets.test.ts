@@ -33,7 +33,7 @@ describe('toolset parser', () => {
     expect(env.LIGHTROOM_MCP_TOOLSETS).toBe('${user_config.toolsets}');
     expect(manifest.user_config.toolsets.default).toBe('core');
     expect(env.LIGHTROOM_MCP_READ_ONLY).toBe('${user_config.read_only}');
-    expect(manifest.user_config.read_only.default).toBe(false);
+    expect(manifest.user_config.read_only.default).toBe(true);
     expect(manifest.user_config.read_only.type).toBe('boolean');
     for (const value of Object.values(env)) {
       for (const match of value.matchAll(/\$\{user_config\.([^}]+)\}/g)) {

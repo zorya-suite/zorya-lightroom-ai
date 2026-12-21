@@ -1293,23 +1293,39 @@ local function setDevelopSettingsBatch(args)
         end
     end
 
+    local historyName = "Set Develop Settings"
+    if args.history_name ~= nil then
+        if type(args.history_name) ~= "string" or not args.history_name:find("%S") or #args.history_name > 120 or args.history_name:find("[%c]") then
+            error("history_name must be a non-empty string up to 120 characters without control characters")
+        end
+        historyName = args.history_name
+    end
+
     if #photos > 0 then
-        catalog:withWriteAccessDo("Set Develop Settings", function()
+        catalog:withWriteAccessDo(historyName, function()
             for _, target in ipairs(photos) do
-                target.photo:applyDevelopSettings(target.settings, "Set Develop Settings")
+                target.photo:applyDevelopSettings(target.settings, historyName)
             end
         end)
     end
 
-    Log.info(string.format("Set develop settings on %d photos (%d missing)", #photos, #missing))
+    Log.info(string.format("Set develop settings on %d photos (%d missing) [history=%s]", #photos, #missing, historyName))
 
-    return { success = true, applied = #photos, missing = missing }
+    return { success = true, applied = #photos, missing = missing, history_name = historyName }
 end
 
 function DevelopHandler.setDevelopSettings(args)
     if args.items ~= nil then return setDevelopSettingsBatch(args) end
     args.photo_id = requirePhotoId(args.photo_id, "photo_id")
     requireDevelopSettingsObject(args.settings)
+
+    local historyName = "Set Develop Settings"
+    if args.history_name ~= nil then
+        if type(args.history_name) ~= "string" or not args.history_name:find("%S") or #args.history_name > 120 or args.history_name:find("[%c]") then
+            error("history_name must be a non-empty string up to 120 characters without control characters")
+        end
+        historyName = args.history_name
+    end
 
     local catalog = LrApplication.activeCatalog()
     local applied = false
@@ -1319,16 +1335,17 @@ function DevelopHandler.setDevelopSettings(args)
         error("Photo not found: " .. args.photo_id)
     end
 
-    catalog:withWriteAccessDo("Set Develop Settings", function()
-        photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), "Set Develop Settings")
+    catalog:withWriteAccessDo(historyName, function()
+        photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), historyName)
         applied = true
     end)
 
-    Log.info(string.format("Set develop settings on photo %s", args.photo_id))
+    Log.info(string.format("Set develop settings on photo %s [history=%s]", args.photo_id, historyName))
 
     return {
         success = applied,
         photo_id = args.photo_id,
+        history_name = historyName,
     }
 end
 

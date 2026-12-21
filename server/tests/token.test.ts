@@ -45,4 +45,9 @@ describe('token', () => {
       path.join(os.homedir(), '.config', 'lightroom-mcp', 'token'),
     );
   });
+
+  it('refuses a token path inside the repository', () => {
+    process.env.LIGHTROOM_MCP_TOKEN_PATH = path.resolve(process.cwd(), 'token.secret');
+    expect(() => tokenFilePath()).toThrow(/outside the repository/);
+  });
 });

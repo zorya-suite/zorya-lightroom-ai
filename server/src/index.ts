@@ -84,6 +84,12 @@ async function main() {
     runInstallPlugin();
     return;
   }
+  if (cli.command === "index-presets" && cli.targetDir) {
+    const { indexUserXmpFolder } = await import("./zorya/preset-library.js");
+    const indexed = indexUserXmpFolder({ folderPath: cli.targetDir });
+    console.error(`Indexed ${indexed.presets.length} local XMP presets into ${indexed.indexPath}`);
+    return;
+  }
 
   let config: StartupConfig;
   let allowedCatalogs: CatalogGuard | null;
