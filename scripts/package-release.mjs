@@ -38,6 +38,10 @@ execFileSync(process.execPath, [path.join(repoRoot, "scripts", "bump-version.mjs
 const version = readVersion();
 const requiredPaths = [
   "server/dist/index.js",
+  // PT-BR: Garante presença do binário local do Caminho A no pacote agnóstico.
+  // EN-GB: Ensures the Path A local round-trip binary is present in the host-agnostic package.
+  // AI-CTX: Validates Path A CLI build output alongside the MCP server entrypoint.
+  "server/dist/roundtrip-bin.js",
   "server/package.json",
   "server/package-lock.json",
   "config/style-profile.default.json",
