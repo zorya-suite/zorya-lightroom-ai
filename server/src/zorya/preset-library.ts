@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolveRepoRoot } from "../token.js";
 import { assertPathOutsideRepo, resolveZoryaConfigDir } from "./privacy.js";
 import { ALLOWLISTED_DEVELOP_BOUNDS } from "./validator.js";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+// PT-BR: Usa resolveRepoRoot() compartilhado para localizar presets MIT embutidos sem import.meta.url.
+// EN-GB: Uses shared resolveRepoRoot() to locate bundled MIT presets without import.meta.url.
+// AI-CTX: Avoids TS1343 under ts-jest while keeping runtime ESM resolution intact.
+const REPO_ROOT = resolveRepoRoot();
 const DEFAULT_BUNDLED_DIR = path.join(REPO_ROOT, "presets", "bundled", "emulsion-mit");
 
 export type PresetSource =

@@ -106,7 +106,7 @@ describe('preset-library metadata validation, license gating, and redistribution
       { name: 'PSD Stack Fuji 400H', source: 'bundled-open-source', license: 'MIT' },
       { name: 'Luke Taylor Portra 400 v2', source: 'bundled-open-source', license: 'MIT' },
       { name: 'Adobe Color Vivid', source: 'lightroom-installed', license: 'MIT' },
-      { name: 'Pedro Local Preset', source: 'user-xmp', license: 'MIT' },
+      { name: 'Sample Local Preset', source: 'user-xmp', license: 'MIT' },
     ];
 
     for (const entry of restrictedPacks) {

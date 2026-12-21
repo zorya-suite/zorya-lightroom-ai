@@ -1,9 +1,37 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+// PT-BR: Resolve a raiz do repositório sem depender de import.meta.url (compatível com Jest CJS e ESM).
+// EN-GB: Resolves the repository root without import.meta.url (compatible with both Jest CJS and ESM).
+// AI-CTX: Walks up from argv[1] and cwd looking for config/style-profile.default.json or plugin/LightroomMCP.lrplugin.
+export function resolveRepoRoot(): string {
+  const seeds = [
+    process.argv[1] ? path.dirname(path.resolve(process.argv[1])) : undefined,
+    process.cwd(),
+  ].filter((v): v is string => Boolean(v));
+
+  for (const seed of seeds) {
+    let dir = seed;
+    for (;;) {
+      if (
+        fs.existsSync(path.join(dir, "config", "style-profile.default.json")) ||
+        fs.existsSync(path.join(dir, "plugin", "LightroomMCP.lrplugin"))
+      ) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+
+  return path.basename(process.cwd()) === "server"
+    ? path.resolve(process.cwd(), "..")
+    : process.cwd();
+}
+
+const REPO_ROOT = resolveRepoRoot();
 
 export function isPathInsideRepo(candidatePath: string, repoRoot: string = REPO_ROOT): boolean {
   const resolvedCandidate = path.resolve(candidatePath);

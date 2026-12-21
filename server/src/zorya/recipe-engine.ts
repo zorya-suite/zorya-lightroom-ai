@@ -77,7 +77,10 @@ function scorePresetForScene(
 
   const prefs = styleProfile.shoot_types[shootType];
   if (prefs.rejected_presets.includes(preset.name)) {
-    return { eligible: false, score: -1, reason: "Previously rejected by Pedro for this shoot type." };
+    // PT-BR: Mensagem neutra sem nome pessoal real no código-fonte.
+    // EN-GB: Neutral role-based message without personal names in source code.
+    // AI-CTX: Reflects explicit per-shoot-type preset rejection from the local style profile.
+    return { eligible: false, score: -1, reason: "Previously rejected by the photographer for this shoot type." };
   }
 
   const isPortraitLike = shootType === "portrait" || shootType === "wedding_event";
@@ -424,14 +427,17 @@ export async function generateStructuredRecipe(input: RecipeInput): Promise<{
     `Evaluated as ${shootPrefs.label} (ISO ${iso}, mean luminance ${input.stats.mean_luminance.toFixed(1)}). ` +
     `${decisions.map((d) => `${d.what}: ${d.why}`).join(" ")}`;
 
-  // Optional router refinement (explanation polishing or vision check) if caller provided a configured router
-  if (input.router && input.batchId) {
+  // Optional router refinement (explanation polishing or vision check) if caller provided a configured router with AI gate enabled
+  // PT-BR: Só consulta o roteador de IA quando o portão explícito está ativado.
+  // EN-GB: Only invokes the AI router when the explicit AI gate is enabled.
+  // AI-CTX: Keeps deterministic local rubric as the zero-AI default.
+  if (input.router && input.batchId && input.router.isAiEnabled()) {
     try {
       const routed = await input.router.dispatch({
         task: input.previewForVision ? "vision_analysis" : "plain_explanation",
         batchId: input.batchId,
         prompt:
-          `Summarize this professional Lightroom Classic editing recipe in 2 concise, plain-language sentences for photographer Pedro to approve, correct, or reject. ` +
+          `Summarize this professional Lightroom Classic editing recipe in 2 concise, plain-language sentences for the photographer to approve, correct, or reject. ` +
           `Never suggest generative fill or face/body alteration.\nDraft: ${plainExplanation}`,
         ...(input.previewForVision ? { preview: input.previewForVision } : {}),
         rawExif: input.rawExif,

@@ -1,9 +1,11 @@
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { isPathInsideRepo } from "../token.js";
+import { isPathInsideRepo, resolveRepoRoot } from "../token.js";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+// PT-BR: Usa resolveRepoRoot() compartilhado para manter compatibilidade com Jest e ESM.
+// EN-GB: Uses shared resolveRepoRoot() to keep compatibility with Jest and ESM.
+// AI-CTX: Avoids import.meta.url TS1343 when ts-jest compiles in CJS mode.
+const REPO_ROOT = resolveRepoRoot();
 
 export const MAX_CLOUD_PREVIEW_EDGE = 1280;
 

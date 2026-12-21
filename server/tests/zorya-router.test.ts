@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isLocalOrPrivateHost, PluginSocket } from '../src/plugin-socket.js';
 import {
+  AiGateDisabledError,
   CloudAuthorizationError,
   exportColabBatchBundle,
   loadRouterConfig,
@@ -24,6 +25,31 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  // PT-BR: Garante que o portão de IA começa desligado (false) e bloqueia chamadas sem opt-in.
+  // EN-GB: Ensures the AI gate defaults to OFF (false) and blocks calls without explicit opt-in.
+  // AI-CTX: Protects against accidental local or cloud model execution on first launch.
+  it('keeps AI gate disabled by default and rejects dispatch until ZORYA_AI_ENABLED=true', async () => {
+    let called = false;
+    const transport: ProviderTransport = async () => {
+      called = true;
+      return { text: 'Should never execute' };
+    };
+    const defaultCfg = loadRouterConfig({ ZORYA_CONFIG_DIR: tmpDir });
+    expect(defaultCfg.aiEnabled).toBe(false);
+
+    const router = new ModelRouter(defaultCfg, transport);
+    expect(router.isAiEnabled()).toBe(false);
+    await expect(router.dispatch({
+      task: 'high_volume_local',
+      batchId: 'batch-off',
+      prompt: 'Analyze exposure',
+    })).rejects.toThrow(AiGateDisabledError);
+    expect(called).toBe(false);
+
+    expect(() => loadRouterConfig({ ZORYA_CONFIG_DIR: tmpDir, ZORYA_AI_ENABLED: 'maybe' }))
+      .toThrow(/ZORYA_AI_ENABLED has invalid value/);
+  });
+
   it('allows only localhost or RFC1918/RFC4193 private hosts for PluginSocket and OLLAMA_HOST', () => {
     expect(isLocalOrPrivateHost('127.0.0.1')).toBe(true);
     expect(isLocalOrPrivateHost('localhost')).toBe(true);
@@ -41,7 +67,7 @@ describe('model router, localhost/private network guard, and privacy gates', () 
       .toThrow(/must point to localhost or a private network address/);
   });
 
-  it('defaults to local Ollama when no per-batch cloud authorization is granted', async () => {
+  it('defaults to local Ollama when AI gate is enabled and no per-batch cloud authorization is granted', async () => {
     const calls: string[] = [];
     const transport: ProviderTransport = async (req) => {
       calls.push(`${req.provider}:${req.model}`);
@@ -49,6 +75,7 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     };
     const cfg = loadRouterConfig({
       ZORYA_CONFIG_DIR: tmpDir,
+      ZORYA_AI_ENABLED: 'true',
       GEMINI_API_KEY: 'test-gemini-placeholder',
       GROQ_API_KEY: 'test-groq-placeholder',
     });
@@ -86,6 +113,7 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     };
     const cfg = loadRouterConfig({
       ZORYA_CONFIG_DIR: tmpDir,
+      ZORYA_AI_ENABLED: 'true',
       GEMINI_API_KEY: 'env-only-gemini-key',
       GROQ_API_KEY: 'env-only-groq-key',
     });
@@ -101,7 +129,7 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     const auth: PerBatchCloudAuthorization = {
       authorized: true,
       batch_id: 'batch-42',
-      authorized_by: 'Pedro',
+      authorized_by: 'operator-1',
       downscaled_preview_only: true,
       granted_at: '2026-12-15T12:00:00Z',
     };
@@ -119,14 +147,14 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     const geminiRes = await router.dispatch({
       task: 'vision_analysis',
       batchId: 'batch-42',
-      prompt: 'Analyze C:\\Users\\Pedro\\Clients\\Silva\\DSC001.ARW',
+      prompt: 'Analyze C:\\Users\\Operator\\Clients\\SampleShoot\\DSC001.ARW',
       batchAuthorization: auth,
       preview: { base64Jpeg: 'abc', width: 1024, height: 683 },
       rawExif: { iso: 800, dateTimeOriginal: '2026-12-15T18:15:00Z', gps: 'secret' },
     });
     expect(geminiRes.provider).toBe('gemini');
     expect(geminiRes.sanitizedExif.capture_hour).toBe(18);
-    expect(seenPrompt).not.toContain('C:\\Users\\Pedro');
+    expect(seenPrompt).not.toContain('C:\\Users\\Operator');
     expect(seenPrompt).toContain('<REDACTED_DIR>/DSC001.ARW');
 
     // Routes classification/plain_explanation to Groq when authorized and rejects image bytes on Groq
@@ -146,7 +174,7 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     const auth: PerBatchCloudAuthorization = {
       authorized: true,
       batch_id: 'colab-batch-1',
-      authorized_by: 'Pedro',
+      authorized_by: 'operator-1',
       downscaled_preview_only: true,
       granted_at: '2026-12-15T12:00:00Z',
     };
@@ -221,12 +249,16 @@ describe('model router, localhost/private network guard, and privacy gates', () 
         geminiApiKey: 'test-file-gemini',
         groqApiKey: 'test-file-groq',
       }));
-      const cfg = loadRouterConfig({ ZORYA_CONFIG_DIR: tmpDir, ZORYA_ROUTER_CONFIG_PATH: routerConfigPath });
+      const cfg = loadRouterConfig({
+        ZORYA_CONFIG_DIR: tmpDir,
+        ZORYA_ROUTER_CONFIG_PATH: routerConfigPath,
+        ZORYA_AI_ENABLED: 'true',
+      });
       const router = new ModelRouter(cfg);
       const auth: PerBatchCloudAuthorization = {
         authorized: true,
         batch_id: 'b-http',
-        authorized_by: 'Pedro',
+        authorized_by: 'operator-1',
         downscaled_preview_only: true,
         granted_at: '2026-12-15T12:00:00Z',
       };

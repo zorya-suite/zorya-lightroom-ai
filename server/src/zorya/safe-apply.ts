@@ -361,7 +361,10 @@ export async function applyRecipeSafelyOnVirtualCopy(opts: SafeApplyOptions): Pr
     );
   }
   if (opts.recipe.preset.mode === "candidates") {
-    pauseReasons.push("Multiple candidate presets were shortlisted for Pedro to choose from.");
+    // PT-BR: Pausa para revisão humana usando termo neutro de papel profissional.
+    // EN-GB: Pauses for human review using a neutral professional role term.
+    // AI-CTX: No personal names in source; photographer always approves, edits, or rejects.
+    pauseReasons.push("Multiple candidate presets were shortlisted for the photographer to choose from.");
   }
   if (!comparison.passes_quality_check) {
     pauseReasons.push(...comparison.issues);
@@ -385,7 +388,7 @@ export async function applyRecipeSafelyOnVirtualCopy(opts: SafeApplyOptions): Pr
     approval_status: "awaiting_human_approval",
     ...(pauseReasons.length > 0
       ? { pause_reason: pauseReasons.join(" ") }
-      : { pause_reason: "Ready for Pedro's final approve / correct / reject sign-off." }),
+      : { pause_reason: "Ready for the photographer's final approve / correct / reject sign-off." }),
   };
 }
 

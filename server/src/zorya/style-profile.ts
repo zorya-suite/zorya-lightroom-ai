@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolveRepoRoot } from "../token.js";
 import { assertPathOutsideRepo, resolveZoryaConfigDir } from "./privacy.js";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+// PT-BR: Usa resolveRepoRoot() compartilhado para localizar o perfil padrão fora de import.meta.url.
+// EN-GB: Uses shared resolveRepoRoot() to locate the default profile without import.meta.url.
+// AI-CTX: Avoids TS1343 under ts-jest while keeping runtime ESM resolution intact.
+const REPO_ROOT = resolveRepoRoot();
 export const DEFAULT_STYLE_PROFILE_TEMPLATE_PATH = path.join(REPO_ROOT, "config", "style-profile.default.json");
 
 export type ShootTypeKey =

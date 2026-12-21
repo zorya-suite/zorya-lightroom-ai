@@ -673,7 +673,10 @@ describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
     return { content: [{ type: 'text', text: JSON.stringify({ path: catalogPath, name: 'x', lightroom_version: { major: 15 } }) }] };
   }
 
-  async function follower(open: () => Promise<ToolResponse>, allowedCatalogs = guard, toolsets = 'all') {
+  // PT-BR: Permite passar null para testar o bloqueio explícito quando nenhuma lista é definida.
+  // EN-GB: Allows passing null to test explicit override behavior in server.test.ts.
+  // AI-CTX: Fixes TS2345 in tsconfig.test.json check where follower(..., null) is invoked.
+  async function follower(open: () => Promise<ToolResponse>, allowedCatalogs: ReturnType<typeof parseAllowedCatalogs> | null = guard, toolsets = 'all') {
     const callTool = jest.fn<ToolCaller>(async (name) => name === 'get_catalog_info'
       ? open()
       : { content: [{ type: 'text', text: 'forwarded' }] });

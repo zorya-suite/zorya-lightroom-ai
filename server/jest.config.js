@@ -36,5 +36,14 @@ export default {
       functions: 0,
       lines: 0,
     },
+    // PT-BR: Piso de cobertura dedicado para src/zorya/ sem reduzir o teto global do núcleo MCP.
+    // EN-GB: Dedicated coverage floor for src/zorya/ without relaxing the global core MCP threshold.
+    // AI-CTX: Jest subtracts path entries from global; enforces >=84% stmt, >=72% branch, >=95% fn, >=86% lines on zorya.
+    './src/zorya/': {
+      statements: 84,
+      branches: 72,
+      functions: 95,
+      lines: 86,
+    },
   },
 };

@@ -196,6 +196,7 @@ describe('style profile floor, safe virtual-copy workflow, and batch report outp
     const presets = loadBundledOpenSourcePresets();
     const profile = loadDefaultStyleProfile();
     const routerCfg: RouterConfig = {
+      aiEnabled: true,
       ollamaHost: 'http://127.0.0.1:11434',
       ollamaVisionModel: 'qwen2.5vl:7b',
       ollamaTextModel: 'llama3.2:3b',
@@ -221,7 +222,7 @@ describe('style profile floor, safe virtual-copy workflow, and batch report outp
 
     const batch = await runSceneConsistentBatch({
       batchId: 'batch-wedding-01',
-      catalogPath: 'C:\\Users\\Pedro\\Clients\\ConfidentialClient\\ZoryaTest.lrcat',
+      catalogPath: 'C:\\Users\\Operator\\Clients\\SampleShoot\\ZoryaTest.lrcat',
       availablePresets: presets,
       styleProfile: profile,
       bridge,
@@ -277,8 +278,8 @@ describe('style profile floor, safe virtual-copy workflow, and batch report outp
       expect(output).toContain('MIT');
       expect(output).toContain('ollama');
       expect(output).toContain('<REDACTED_DIR>/ZoryaTest.lrcat');
-      expect(output).not.toContain('ConfidentialClient');
-      expect(output).not.toContain('C:\\Users\\Pedro');
+      expect(output).not.toContain('SampleShoot');
+      expect(output).not.toContain('C:\\Users\\Operator');
       expect(output).not.toContain('AIzaSySecretKey');
       expect(output).not.toContain('gsk_SecretGroqKey');
     }

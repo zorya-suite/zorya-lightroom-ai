@@ -30,7 +30,13 @@ export interface PerBatchCloudAuthorization {
   granted_at: string;
 }
 
+// PT-BR: Variável de ambiente que controla o portão de IA (desligado por padrão).
+// EN-GB: Environment variable controlling the AI gate (disabled by default).
+// AI-CTX: Explicit opt-in gate; prevents any local or cloud model call unless set to true/1.
+export const AI_GATE_ENV = "ZORYA_AI_ENABLED";
+
 export interface RouterConfig {
+  aiEnabled: boolean;
   ollamaHost: string;
   ollamaVisionModel: string;
   ollamaTextModel: string;
@@ -102,6 +108,32 @@ export class CloudAuthorizationError extends Error {
   }
 }
 
+// PT-BR: Erro lançado quando qualquer chamada de IA é tentada com o portão desligado.
+// EN-GB: Error thrown when any AI call is attempted while the AI gate is disabled.
+// AI-CTX: Guarantees zero local/cloud model calls occur unless ZORYA_AI_ENABLED=true.
+export class AiGateDisabledError extends Error {
+  readonly code = "AI_GATE_DISABLED";
+  constructor(message: string) {
+    super(message);
+    this.name = "AiGateDisabledError";
+  }
+}
+
+// PT-BR: Interpreta o portão de IA com padrão estrito false (desligado).
+// EN-GB: Parses the AI gate with a strict false (disabled) default.
+// AI-CTX: Only explicit "true"/"1" (or file aiEnabled===true when env unset) enables AI routing.
+export function parseAiGate(raw?: string, fileValue?: unknown): boolean {
+  const trimmed = raw?.trim().toLowerCase() ?? "";
+  if (trimmed === "") {
+    return fileValue === true;
+  }
+  if (trimmed === "true" || trimmed === "1") return true;
+  if (trimmed === "false" || trimmed === "0") return false;
+  throw new Error(
+    `${AI_GATE_ENV} has invalid value "${raw ?? ""}". Accepted values: true, 1, false, 0; unset or empty means false (AI gate disabled).`,
+  );
+}
+
 export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterConfig {
   let fileConfig: Record<string, unknown> = {};
   const externalConfigPath = env.ZORYA_ROUTER_CONFIG_PATH?.trim()
@@ -115,6 +147,7 @@ export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterCo
     }
   }
 
+  const aiEnabled = parseAiGate(env[AI_GATE_ENV], fileConfig.aiEnabled);
   const ollamaHost = String(env.OLLAMA_HOST ?? fileConfig.ollamaHost ?? "http://127.0.0.1:11434").trim();
   let parsedUrl: URL;
   try {
@@ -132,6 +165,7 @@ export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterCo
   const groqApiKey = (env.GROQ_API_KEY ?? (typeof fileConfig.groqApiKey === "string" ? fileConfig.groqApiKey : undefined))?.trim() || undefined;
 
   return {
+    aiEnabled,
     ollamaHost: ollamaHost.replace(/\/+$/, ""),
     ollamaVisionModel: String(env.ZORYA_OLLAMA_VISION_MODEL ?? fileConfig.ollamaVisionModel ?? "qwen2.5vl:7b"),
     ollamaTextModel: String(env.ZORYA_OLLAMA_TEXT_MODEL ?? fileConfig.ollamaTextModel ?? "llama3.2:3b"),
@@ -256,6 +290,13 @@ export class ModelRouter {
     this.transport = transport;
   }
 
+  // PT-BR: Indica se o portão de IA foi explicitamente ativado nesta instância.
+  // EN-GB: Reports whether the AI gate was explicitly enabled on this instance.
+  // AI-CTX: Returns false by default so deterministic local heuristics run without AI calls.
+  isAiEnabled(): boolean {
+    return this.config.aiEnabled === true;
+  }
+
   getAuditLog(): readonly ModelAuditEntry[] {
     return [...this.auditLog];
   }
@@ -300,6 +341,15 @@ export class ModelRouter {
   }
 
   async dispatch(req: RouteRequest): Promise<RoutedModelResponse> {
+    // PT-BR: Bloqueia qualquer chamada de modelo local ou em nuvem quando o portão está desligado.
+    // EN-GB: Blocks any local or cloud model call when the AI gate is disabled.
+    // AI-CTX: Enforces AI-off-by-default security posture before route selection or network I/O.
+    if (!this.isAiEnabled()) {
+      throw new AiGateDisabledError(
+        `AI model routing is disabled by default. Set ${AI_GATE_ENV}=true explicitly to enable local/cloud AI calls.`,
+      );
+    }
+
     const target = this.selectRoute(req);
     const sanitizedExif = stripSensitiveExif(req.rawExif);
     const sanitizedPrompt = redactSensitiveText(req.prompt);

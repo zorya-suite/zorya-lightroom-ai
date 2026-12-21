@@ -5,6 +5,8 @@
 Forked from [`Automaat/lightroom-mcp`](https://github.com/Automaat/lightroom-mcp) (`Copyright (c) 2026 Marcin Skalski`, **MIT License**) under [`zorya-suite/zorya-lightroom-ai`](https://github.com/zorya-suite/zorya-lightroom-ai), preserving the MIT license, full upstream attribution, and third-party notices ([`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)).
 
 > **Read First:** Architectural invariants, the 11-criterion professional photographer quality rubric, preset licensing gates, and privacy rules are governed by [`docs/AGENT_CONTEXT.md`](./docs/AGENT_CONTEXT.md).
+>
+> **Compatibility Notice (Lightroom Desktop vs. Lightroom Classic):** Adobe Lightroom desktop (cloud-based / normal) does **not** support Lua `.lrplugin` plugins or `LrSdk`. Only **Adobe Lightroom Classic** loads `plugin/LightroomMCP.lrplugin/`. The Zorya recipe validator, 11-criterion quality engine, preset indexer, privacy router, and batch reports are **host-agnostic** and work without Lightroom Classic. See **[`docs/INSTALL_NITRO5.md`](./docs/INSTALL_NITRO5.md)** for **Path A** (Lightroom desktop round-trip) vs. **Path B** (opt-in Lightroom Classic).
 
 ---
 
@@ -77,6 +79,7 @@ Forked from [`Automaat/lightroom-mcp`](https://github.com/Automaat/lightroom-mcp
 
 | Environment Variable / Flag | Default on Launch | Behavior |
 | --- | --- | --- |
+| `ZORYA_AI_ENABLED` | **`false`** | **AI gate OFF by default.** Blocks all local/cloud model calls until explicitly set to `true`. |
 | `LIGHTROOM_MCP_READ_ONLY` / `--read-only` | **`true`** | Hides all write tools and refuses file-writing preview options (`save_to`, `render="export"`). |
 | `LIGHTROOM_MCP_ALLOWED_CATALOGS` | **Locked (no writes)** | Even when `LIGHTROOM_MCP_READ_ONLY=false`, every write is refused until `LIGHTROOM_MCP_ALLOWED_CATALOGS` lists the exact absolute `.lrcat` file or parent folder (semicolon-separated on Windows). |
 | `LIGHTROOM_MCP_TOOLSETS` / `--toolsets` | `core` | Enable `core,develop,masks` or `all` when running Develop recipes and SDK masks. |
@@ -103,7 +106,7 @@ Every preset record in Zorya carries 11 required metadata fields: `name`, `sourc
 ### 2. User-Provided Local XMP Folder Import (`index-presets`)
 - Point Zorya at any local folder of `.xmp` presets you legally own or downloaded:
   ```powershell
-  node dist/index.js index-presets "C:\Users\Pedro\Documents\MyLightroomPresets"
+  node dist/index.js index-presets "C:\Users\<YourUser>\Documents\MyLightroomPresets"
   ```
 - Zorya parses each `.xmp` and writes **only** preset metadata and local file paths to `%APPDATA%\zorya-lightroom-ai\user-presets-index.json` (strictly outside the repository). Never commit personal `.xmp` files.
 
