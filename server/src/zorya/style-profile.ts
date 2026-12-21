@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveRepoRoot } from "../token.js";
+import { MAX_STYLE_PROFILE_BYTES, readTextFileSafe, writeFileSafe } from "./io-guard.js";
 import { assertPathOutsideRepo, resolveZoryaConfigDir } from "./privacy.js";
 
 // PT-BR: Usa resolveRepoRoot() compartilhado para localizar o perfil padrão fora de import.meta.url.
@@ -173,7 +174,11 @@ export function enforceQualityFloor(profile: StyleProfile): StyleProfile {
 }
 
 export function loadDefaultStyleProfile(): StyleProfile {
-  const raw = JSON.parse(fs.readFileSync(DEFAULT_STYLE_PROFILE_TEMPLATE_PATH, "utf8")) as StyleProfile;
+  const text = readTextFileSafe(DEFAULT_STYLE_PROFILE_TEMPLATE_PATH, {
+    maxBytes: MAX_STYLE_PROFILE_BYTES,
+    label: "Default style profile template",
+  });
+  const raw = JSON.parse(text) as StyleProfile;
   return enforceQualityFloor(raw);
 }
 
@@ -185,7 +190,11 @@ export function loadRuntimeStyleProfile(customPath?: string): StyleProfile {
   if (!fs.existsSync(targetPath)) {
     return loadDefaultStyleProfile();
   }
-  const parsed = JSON.parse(fs.readFileSync(targetPath, "utf8")) as StyleProfile;
+  const text = readTextFileSafe(targetPath, {
+    maxBytes: MAX_STYLE_PROFILE_BYTES,
+    label: "Runtime style profile",
+  });
+  const parsed = JSON.parse(text) as StyleProfile;
   return enforceQualityFloor(parsed);
 }
 
@@ -196,7 +205,10 @@ export function saveRuntimeStyleProfile(profile: StyleProfile, customPath?: stri
 
   const enforced = enforceQualityFloor(profile);
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  fs.writeFileSync(targetPath, JSON.stringify(enforced, null, 2), "utf8");
+  writeFileSafe(targetPath, JSON.stringify(enforced, null, 2), {
+    allowOverwrite: true,
+    label: "Runtime style profile",
+  });
   return targetPath;
 }
 

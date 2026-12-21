@@ -801,11 +801,20 @@ export async function runSyntheticDryRunHarness(
         fs.readdirSync(safeOutDir).sort().map((f) => [f, fs.readFileSync(path.join(safeOutDir, f), "utf8")]),
       );
 
-      const run2 = await runRoundtripCli(
+      const blockedOverwrite = await runRoundtripCli(
         ["node", "roundtrip-bin.js", "--photo", jpegPath, "--shoot-type", "portrait", "--out-dir", safeOutDir],
         { ZORYA_READ_ONLY: "false" },
       );
-      expectCondition(run2.ok && run2.writtenFiles.length === 3, "Second synthetic temp out-dir run failed.");
+      expectCondition(
+        !blockedOverwrite.ok && blockedOverwrite.stderr.includes("without --overwrite"),
+        "Repeat synthetic out-dir run without --overwrite should be refused.",
+      );
+
+      const run2 = await runRoundtripCli(
+        ["node", "roundtrip-bin.js", "--photo", jpegPath, "--shoot-type", "portrait", "--out-dir", safeOutDir, "--overwrite"],
+        { ZORYA_READ_ONLY: "false" },
+      );
+      expectCondition(run2.ok && run2.writtenFiles.length === 3, "Second synthetic temp out-dir run with --overwrite failed.");
       const snapshot2 = new Map<string, string>(
         fs.readdirSync(safeOutDir).sort().map((f) => [f, fs.readFileSync(path.join(safeOutDir, f), "utf8")]),
       );
