@@ -261,21 +261,42 @@ function readTiffDimensions(buf: Buffer): { width: number; height: number } {
   return { width, height };
 }
 
+// PT-BR: Lê um único arquivo via descritor aberto uma vez, evitando condição de corrida TOCTOU.
+// EN-GB: Reads a single file via a single opened file descriptor, avoiding TOCTOU race conditions.
+// AI-CTX: Replaces existsSync/statSync/readFileSync(path) with openSync + fstatSync + readFileSync(fd).
+function readSingleFileBuffer(resolvedPath: string, notFoundLabel: string, flagName: string): Buffer {
+  let fd: number;
+  try {
+    fd = fs.openSync(resolvedPath, "r");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      throw new Error(`${notFoundLabel} not found: ${redactFilePath(resolvedPath)}`);
+    }
+    if (code === "EISDIR") {
+      throw new Error(`${flagName} must point to a single file, not a directory: ${redactFilePath(resolvedPath)}`);
+    }
+    throw err;
+  }
+
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new Error(`${flagName} must point to a single file, not a directory: ${redactFilePath(resolvedPath)}`);
+    }
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // PT-BR: Inspeciona uma única foto exportada em modo somente leitura sem alterar o original.
 // EN-GB: Inspects a single exported photo read-only without modifying the original file.
 // AI-CTX: Decodes JPEG pixels via photoStats; validates TIFF headers and returns neutral stats.
 export function inspectExportedPhoto(photoPath: string): InspectedExportPhoto {
   const resolved = path.resolve(photoPath);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`Exported photo not found: ${redactFilePath(resolved)}`);
-  }
-  const stat = fs.statSync(resolved);
-  if (!stat.isFile()) {
-    throw new Error(`--photo must point to a single file, not a directory: ${redactFilePath(resolved)}`);
-  }
-
   const ext = path.extname(resolved).toLowerCase();
-  const buf = fs.readFileSync(resolved);
+  const buf = readSingleFileBuffer(resolved, "Exported photo", "--photo");
   if (ext === ".jpg" || ext === ".jpeg") {
     const decoded = photoStats(buf.toString("base64"));
     return {
@@ -309,15 +330,8 @@ export function loadAndCheckSingleRecipe(
   qualityFloor: QualityFloor,
 ): { parsed: Record<string, unknown>; validation: ValidationResult } {
   const resolved = path.resolve(recipePath);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`Recipe JSON not found: ${redactFilePath(resolved)}`);
-  }
-  const stat = fs.statSync(resolved);
-  if (!stat.isFile()) {
-    throw new Error(`--recipe must point to a single JSON file: ${redactFilePath(resolved)}`);
-  }
-
-  const raw: unknown = JSON.parse(fs.readFileSync(resolved, "utf8"));
+  const buf = readSingleFileBuffer(resolved, "Recipe JSON", "--recipe");
+  const raw: unknown = JSON.parse(buf.toString("utf8"));
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Recipe JSON must be a single object (arrays/batch lists are rejected).");
   }
