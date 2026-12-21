@@ -207,7 +207,11 @@ export function parseRoundtripArgs(argv: string[]): RoundtripCliOptions {
       if (!val || val.startsWith("-")) {
         throw new Error("--out-dir requires a directory path.");
       }
-      if (val.toLowerCase().endsWith(".lrcat")) {
+      // PT-BR: Normaliza barras finais antes de bloquear caminhos de catálogo Lightroom (.lrcat e auxiliares).
+      // EN-GB: Strip trailing slashes before rejecting Lightroom catalog paths (.lrcat and companion files).
+      // AI-CTX: Prevents bypassing the .lrcat guard via trailing slashes or .lrcat-wal/.lrcat-shm/.lrcat-data suffixes.
+      const strippedVal = val.replace(/[\\/]+$/, "").toLowerCase();
+      if (/\.(?:lrcat|lrcat-wal|lrcat-shm|lrcat-data)$/i.test(strippedVal)) {
         throw new Error("--out-dir must never point to a Lightroom catalog (.lrcat).");
       }
       opts.outDir = val;
@@ -523,10 +527,33 @@ export async function evaluateRoundtrip(
   const writtenFiles: string[] = [];
   if (opts.outDir && !readOnly && validation.valid && recipe) {
     const resolvedOutDir = path.resolve(opts.outDir);
-    if (fs.existsSync(resolvedOutDir) && !fs.statSync(resolvedOutDir).isDirectory()) {
-      throw new Error(`--out-dir must be a directory, not a file: ${redactFilePath(resolvedOutDir)}`);
+    // PT-BR: Bloqueia escrita em diretórios de catálogo Lightroom (.lrcat) ou sobre arquivos existentes.
+    // EN-GB: Refuse writing into Lightroom catalog (.lrcat) folders or over existing non-directory files.
+    // AI-CTX: Protects real/synthetic catalogs and prevents TOCTOU existsSync+statSync patterns.
+    const strippedOutDir = resolvedOutDir.replace(/[\\/]+$/, "").toLowerCase();
+    if (/\.(?:lrcat|lrcat-wal|lrcat-shm|lrcat-data)$/i.test(strippedOutDir)) {
+      throw new Error(`Refusing to write into Lightroom catalog path: ${redactFilePath(resolvedOutDir)}`);
     }
-    fs.mkdirSync(resolvedOutDir, { recursive: true });
+    let outStat: fs.Stats | undefined;
+    try {
+      outStat = fs.statSync(resolvedOutDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    if (outStat) {
+      if (!outStat.isDirectory()) {
+        throw new Error(`--out-dir must be a directory, not a file: ${redactFilePath(resolvedOutDir)}`);
+      }
+      const existingEntries = fs.readdirSync(resolvedOutDir);
+      const hasCatalog = existingEntries.some((entry) =>
+        /\.(?:lrcat|lrcat-wal|lrcat-shm|lrcat-data)$/i.test(entry),
+      );
+      if (hasCatalog) {
+        throw new Error(
+          `Refusing to write Path A outputs into a directory containing a Lightroom catalog (.lrcat): ${redactFilePath(resolvedOutDir)}`,
+        );
+      }
+    }
 
     const sourceStem = path.basename(
       opts.photoPath ?? opts.recipePath!,
@@ -534,13 +561,33 @@ export async function evaluateRoundtrip(
     );
     const mdPath = path.join(resolvedOutDir, `${sourceStem}.zorya-report.md`);
     const jsonPath = path.join(resolvedOutDir, `${sourceStem}.zorya-report.json`);
+    const xmpPath = xmpPreview
+      ? path.join(resolvedOutDir, `${sourceStem}.zorya-proposal.xmp`)
+      : undefined;
 
-    writtenFiles.push(mdPath, jsonPath);
-    let xmpPath: string | undefined;
-    if (xmpPreview) {
-      xmpPath = path.join(resolvedOutDir, `${sourceStem}.zorya-proposal.xmp`);
-      writtenFiles.push(xmpPath);
+    // PT-BR: Impede que a saída sobrescreva qualquer arquivo de entrada (--photo ou --recipe).
+    // EN-GB: Prevent output artifacts from overwriting any input file (--photo or --recipe).
+    // AI-CTX: Compares normalized resolved paths (case-insensitive on win32/darwin) before mkdir/write.
+    const normalizeCompare = (p: string): string => {
+      const r = path.resolve(p);
+      return process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r;
+    };
+    const inputPaths = new Set<string>(
+      [opts.photoPath, opts.recipePath]
+        .filter((p): p is string => Boolean(p))
+        .map(normalizeCompare),
+    );
+    const candidateOutputs = [mdPath, jsonPath, ...(xmpPath ? [xmpPath] : [])];
+    for (const outFile of candidateOutputs) {
+      if (inputPaths.has(normalizeCompare(outFile))) {
+        throw new Error(
+          `Refusing to overwrite input file with output artifact: ${redactFilePath(outFile)}. Use a separate --out-dir.`,
+        );
+      }
     }
+
+    fs.mkdirSync(resolvedOutDir, { recursive: true });
+    writtenFiles.push(...candidateOutputs);
 
     const reportForDisk: RoundtripReportDocument = {
       schema_version: "1.0.0",

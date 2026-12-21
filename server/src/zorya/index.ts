@@ -10,3 +10,7 @@ export * from "./batch-report.js";
 // EN-GB: Exports the Path A photo-by-photo local round-trip evaluator (Lightroom desktop, no plugin).
 // AI-CTX: Keeps Path A CLI logic reusable and testable via the shared zorya barrel.
 export * from "./roundtrip.js";
+// PT-BR: Exporta o harness sintético dry-run (sem Lightroom Classic e sem catálogo real).
+// EN-GB: Exports the synthetic dry-run harness (no Lightroom Classic and no real catalog).
+// AI-CTX: Exposes runSyntheticDryRunHarness and runDryRunCli for tests and CLI usage.
+export * from "./dry-run-harness.js";

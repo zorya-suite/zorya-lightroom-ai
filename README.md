@@ -177,6 +177,19 @@ Strictly **out of scope** and blocked by the local validator in `v1`:
 
 ---
 
+## Synthetic Dry-Run Harness (No Lightroom Classic, No Real Catalog)
+
+Verify Path A, Path B, safety guards, AI-gate fail-closed behaviour, and repeat-run idempotency offline using code-generated temporary fixtures:
+
+```powershell
+cd server
+npm run dry-run
+```
+
+See **[`docs/INSTALL_NITRO5.md`](./docs/INSTALL_NITRO5.md)** for what the synthetic harness proves, what it does **not** prove, and the remaining manual Nitro 5 verification step (with catalog backup warning).
+
+---
+
 ## Guided Windows Manual Test Checklist (Isolated Test Catalog Only)
 
 Follow the complete step-by-step Windows verification guide in **[`docs/WINDOWS_MANUAL_TEST_CHECKLIST.md`](./docs/WINDOWS_MANUAL_TEST_CHECKLIST.md)** using a fresh scratch catalog (`C:\ZoryaScratch\Catalog\ZoryaTest.lrcat`). **Never test against a real client catalog.**
