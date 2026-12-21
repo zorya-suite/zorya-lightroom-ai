@@ -11,6 +11,7 @@
 
 | Component | Path in Repository | Requires Lightroom Classic (`LrSdk`)? | Works with Lightroom Desktop? |
 | --- | --- | --- | --- |
+| **Path A Local Round-Trip CLI (`npm run roundtrip`)** | `server/src/zorya/roundtrip.ts`, `server/src/roundtrip-bin.ts` | No (host-agnostic) | **Yes** (evaluates one exported JPEG/TIFF or recipe JSON, emits report + `.xmp` proposal) |
 | **Zorya Recipe Engine & 11-Criterion Quality Rubric** | `server/src/zorya/recipe-engine.ts` | No (host-agnostic) | Yes (via exported/watched JPEG/TIFF/XMP round-trip) |
 | **Strict Local Recipe Validator** | `server/src/zorya/validator.ts` | No (host-agnostic) | Yes |
 | **Preset Library & Local XMP Indexer** | `server/src/zorya/preset-library.ts`, `presets/bundled/emulsion-mit/` | No (host-agnostic) | Yes (indexes local `.xmp` files outside repo) |
@@ -47,7 +48,8 @@ Never hardcode, commit, or log API keys. Set secrets only in your local Windows 
 | Variable | Default | Purpose & Security Rule |
 | --- | --- | --- |
 | `ZORYA_AI_ENABLED` | **`false`** | **AI gate is OFF by default.** Set `true` only when you explicitly want local/cloud model calls. |
-| `LIGHTROOM_MCP_READ_ONLY` | **`true`** | **Read-only by default.** Blocks all catalog writes and file-writing preview exports. |
+| `ZORYA_READ_ONLY` | **`true`** | **Read-only by default (Path A).** Blocks writing reports/XMP sidecars to `--out-dir` until set to `false`. |
+| `LIGHTROOM_MCP_READ_ONLY` | **`true`** | **Read-only by default (Path B + fallback).** Blocks all catalog writes and file-writing preview exports. |
 | `LIGHTROOM_MCP_ALLOWED_CATALOGS` | **Unset (locked)** | **All writes blocked** until set to an explicit absolute `.lrcat` path (e.g., `C:\ZoryaScratch\Catalog\ZoryaTest.lrcat`). |
 | `LIGHTROOM_MCP_REQUEST_PORT` | `58763` | Localhost-only (`127.0.0.1`) request socket port. |
 | `LIGHTROOM_MCP_RESPONSE_PORT` | `58764` | Localhost-only (`127.0.0.1`) response socket port. |
@@ -75,23 +77,35 @@ node scripts/package-release.mjs
 
 ---
 
-## 5. Choose Your Adobe Lightroom Path
+## 5. Choose Your Adobe Lightroom Path (Both Ready Side by Side)
 
-### Path A — Stay on Adobe Lightroom Desktop (Normal / Cloud-Based)
+### Path A — Stay on Adobe Lightroom Desktop (Normal / Cloud-Based, No Plugin)
 
 Use this path if you use **Adobe Lightroom desktop** and do not want to install Lightroom Classic. No Lua plugin is installed.
 
 1. Create a round-trip scratch folder:
    ```powershell
-   New-Item -ItemType Directory -Force -Path "C:\ZoryaScratch\RoundTrip", "C:\ZoryaScratch\MyLocalPresets"
+   New-Item -ItemType Directory -Force -Path "C:\ZoryaScratch\RoundTrip", "C:\ZoryaScratch\RoundTrip\out", "C:\ZoryaScratch\MyLocalPresets"
    ```
 2. *(Optional)* Index your local `.xmp` presets outside the repo:
    ```powershell
    cd C:\Dev\zorya-lightroom-ai\server
    node dist/index.js index-presets "C:\ZoryaScratch\MyLocalPresets"
    ```
-3. In **Adobe Lightroom desktop**, export one photo at a time (JPEG/TIFF + XMP sidecar if applicable) into `C:\ZoryaScratch\RoundTrip\` for inspection.
-4. Keep `ZORYA_AI_ENABLED=false` (deterministic 11-criterion rubric) or opt in explicitly with `ZORYA_AI_ENABLED=true` and local Ollama, evaluate one photo at a time (no auto-batch blind preset copying), review every proposed slider rationale, and apply approved adjustments manually in Lightroom desktop.
+3. In **Adobe Lightroom desktop**, export **one** photo at a time (JPEG or TIFF) into `C:\ZoryaScratch\RoundTrip\`.
+4. Evaluate that single exported photo locally in read-only mode (`ZORYA_AI_ENABLED=false` and `ZORYA_READ_ONLY=true` by default; zero network calls, zero API keys):
+   ```powershell
+   cd C:\Dev\zorya-lightroom-ai\server
+   npm run roundtrip -- --help
+   npm run roundtrip -- --photo "C:\ZoryaScratch\RoundTrip\photo.jpg" --shoot-type portrait
+   ```
+5. When ready to generate a reviewable Markdown/JSON report and deterministic `.zorya-proposal.xmp` sidecar into `C:\ZoryaScratch\RoundTrip\out` (never overwriting the original photo):
+   ```powershell
+   $env:ZORYA_READ_ONLY = "false"
+   npm run roundtrip -- --photo "C:\ZoryaScratch\RoundTrip\photo.jpg" --shoot-type portrait --out-dir "C:\ZoryaScratch\RoundTrip\out"
+   ```
+   *(You can also validate a single recipe JSON via `--recipe "C:\ZoryaScratch\RoundTrip\recipe.json"`.)*
+6. Review every proposed slider and rationale in the report and `.zorya-proposal.xmp` sidecar, then manually re-import or apply approved adjustments in Lightroom desktop.
 
 ### Path B — Enable Lua Plugin + Live MCP Bridge (Requires Adobe Lightroom Classic)
 
@@ -105,14 +119,32 @@ Use this path **only** if you explicitly choose to install **Adobe Lightroom Cla
 2. Launch **Adobe Lightroom Classic** while holding **Alt** and create an isolated test catalog at `C:\ZoryaScratch\Catalog\ZoryaTest.lrcat` (never test against a production catalog).
 3. Inside Lightroom Classic, open **File > Plug-in Manager... > Add** and verify `%APPDATA%\Adobe\Lightroom\Modules\LightroomMCP.lrplugin` (or select `C:\Dev\zorya-lightroom-ai\plugin\LightroomMCP.lrplugin` directly).
 4. Confirm status is **Installed and running** on `127.0.0.1:58763` / `127.0.0.1:58764` and verify the token exists at `%USERPROFILE%\.config\lightroom-mcp\token`.
-5. Follow [`docs/WINDOWS_MANUAL_TEST_CHECKLIST.md`](./WINDOWS_MANUAL_TEST_CHECKLIST.md) to verify read-only mode, `LIGHTROOM_MCP_ALLOWED_CATALOGS`, Virtual Copy creation, and before/after verification.
+5. Register the MCP server in your local MCP client config (keeping all secret values blank unless you explicitly opt in):
+   ```json
+   {
+     "mcpServers": {
+       "zorya-lightroom-ai": {
+         "command": "node",
+         "args": ["C:\\Dev\\zorya-lightroom-ai\\server\\dist\\index.js"],
+         "env": {
+           "ZORYA_AI_ENABLED": "false",
+           "LIGHTROOM_MCP_READ_ONLY": "true",
+           "LIGHTROOM_MCP_ALLOWED_CATALOGS": "",
+           "GEMINI_API_KEY": "",
+           "GROQ_API_KEY": ""
+         }
+       }
+     }
+   }
+   ```
+6. Follow [`docs/WINDOWS_MANUAL_TEST_CHECKLIST.md`](./WINDOWS_MANUAL_TEST_CHECKLIST.md) to verify read-only mode, `LIGHTROOM_MCP_ALLOWED_CATALOGS`, Virtual Copy creation, and before/after verification.
 
 ---
 
-## 6. Single Remaining Manual Step Outside the Browser
+## 6. Single Remaining Manual Step on the Nitro 5
 
-Everything inside the repository (security defaults, AI gate `false` by default, localhost binding, tests, release packaging script, and docs) is complete and verified. The **only remaining manual step** happens locally on your Acer Nitro 5 outside this remote session:
+Everything inside the repository (Path A local round-trip CLI, Path B Classic Lua plugin + MCP bridge, `ZORYA_AI_ENABLED=false` default, `ZORYA_READ_ONLY=true` / `LIGHTROOM_MCP_READ_ONLY=true` defaults, localhost-only socket binding, tests, release packaging check, and docs) is complete and verified. Nothing has been installed inside Adobe from this remote environment. The **only remaining manual step** happens locally on your Acer Nitro 5:
 
-1. Pull `main` and run `npm ci && npm run build` in `server/`.
-2. Choose **Path A** (Lightroom desktop exported/watched round-trip) or **Path B** (install Lightroom Classic and add the Lua plugin via **File > Plug-in Manager... > Add**).
-3. If you ever opt into AI routing, set `ZORYA_AI_ENABLED=true` and any local vault/env variables (`OLLAMA_HOST`, or `GEMINI_API_KEY` / `GROQ_API_KEY` for consented batches) directly on the Nitro 5.
+1. Clone or pull `main` into `C:\Dev\zorya-lightroom-ai` and run `npm ci && npm run build` in `server/`.
+2. Set any optional local environment variables (keeping API keys blank unless explicitly opting in) and register the MCP server in your local client if using Path B.
+3. Use **Path A** immediately with Lightroom desktop (`npm run roundtrip -- ...`), and/or install **Lightroom Classic** by your own choice if you want **Path B** (**File > Plug-in Manager... > Add** `LightroomMCP.lrplugin`).

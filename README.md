@@ -6,28 +6,34 @@ Forked from [`Automaat/lightroom-mcp`](https://github.com/Automaat/lightroom-mcp
 
 > **Read First:** Architectural invariants, the 11-criterion professional photographer quality rubric, preset licensing gates, and privacy rules are governed by [`docs/AGENT_CONTEXT.md`](./docs/AGENT_CONTEXT.md).
 >
-> **Compatibility Notice (Lightroom Desktop vs. Lightroom Classic):** Adobe Lightroom desktop (cloud-based / normal) does **not** support Lua `.lrplugin` plugins or `LrSdk`. Only **Adobe Lightroom Classic** loads `plugin/LightroomMCP.lrplugin/`. The Zorya recipe validator, 11-criterion quality engine, preset indexer, privacy router, and batch reports are **host-agnostic** and work without Lightroom Classic. See **[`docs/INSTALL_NITRO5.md`](./docs/INSTALL_NITRO5.md)** for **Path A** (Lightroom desktop round-trip) vs. **Path B** (opt-in Lightroom Classic).
+> **Two Supported Delivery Paths (Shared Core & Safety Defaults):**
+> - **Path A — Adobe Lightroom Desktop (normal / cloud-based, no plugin):** External local round-trip via exported JPEG/TIFF + `npm run roundtrip` (single-photo evaluation, reviewable Markdown/JSON report, and proposed `.xmp` sidecar for manual review and re-import).
+> - **Path B — Adobe Lightroom Classic (opt-in, when you choose to install Classic):** `plugin/LightroomMCP.lrplugin/` + MCP stdio server (`node dist/index.js`) over localhost `127.0.0.1:58763/58764`.
+>
+> Both paths share the same host-agnostic core (`server/src/zorya/*`), **AI gate OFF by default** (`ZORYA_AI_ENABLED=false`), and **read-only mode ON by default** (`ZORYA_READ_ONLY=true` / `LIGHTROOM_MCP_READ_ONLY=true`). Neither path requires an API key, paid billing, or sending client photos off-machine. See **[`docs/INSTALL_NITRO5.md`](./docs/INSTALL_NITRO5.md)** for complete Acer Nitro 5 commands.
 
 ---
 
 ## Key Capabilities in `v1`
 
 1. **Safe Default Posture on First Launch:**
-   - **Read-only mode enabled by default** (`LIGHTROOM_MCP_READ_ONLY=true` when unset).
-   - **Allowed-catalog lock enabled by default** (`LIGHTROOM_MCP_ALLOWED_CATALOGS` blocks all writes when unset).
+   - **AI gate OFF by default** (`ZORYA_AI_ENABLED=false` blocks all local and cloud model calls unless explicitly enabled).
+   - **Read-only mode enabled by default** (`ZORYA_READ_ONLY=true` and `LIGHTROOM_MCP_READ_ONLY=true` when unset).
+   - **Allowed-catalog lock enabled by default** (`LIGHTROOM_MCP_ALLOWED_CATALOGS` blocks all Classic catalog writes when unset).
    - **Localhost / Private-Network Only:** Plug-in sockets connect strictly over `127.0.0.1` / `::1` or RFC1918/RFC4193 LAN addresses; auth tokens live outside the repository (`~/.config/lightroom-mcp/token`).
 2. **Professional Photographer Quality Baseline (11 Verifiable Criteria):**
    - Evaluates and elevates every image across **exposure**, **white balance**, **natural skin tones**, **local contrast**, **color harmony**, **sharpening**, **noise control**, **crop/composition**, **horizon leveling**, **scene reading**, and **batch consistency**—never blind preset copying or uncritical habit imitation.
    - Every recipe explains *what* it changes and *why* in plain, simple language so the photographer can **approve**, **correct**, or **reject** each decision.
 3. **Preset Library & Preset-Aware Recipe Engine:**
-   - Discovers presets already installed in Lightroom Classic at runtime (without copying Adobe files), indexes user-provided `.xmp` folders outside the repo, and includes 6 curated MIT-licensed film-emulation presets from [`peva3/EmulsionPresets`](https://github.com/peva3/EmulsionPresets).
+   - Discovers presets already installed in Lightroom Classic at runtime (Path B, without copying Adobe files), indexes user-provided `.xmp` folders outside the repo, and includes 6 curated MIT-licensed film-emulation presets from [`peva3/EmulsionPresets`](https://github.com/peva3/EmulsionPresets).
    - Uses presets **as a starting point only** (with honest local scalar slider interpolation for non-100% amounts), then computes photo-specific post-preset Develop corrections.
-4. **Non-Destructive Virtual-Copy Application & Before/After Verification:**
-   - Always creates a **Virtual Copy** (`Zorya AI v1`) and pre-edit **Develop Snapshot** (`Zorya Before Edit`), records **named Develop History steps**, compares rendered before/after previews (histogram, highlight/shadow clipping, skin-tone stability, apparent noise, horizon/crop), runs bounded correction passes (`<= 2` default, max `3`), and pauses for human review when confidence drops.
+4. **Non-Destructive Path A Sidecar & Path B Virtual-Copy Verification:**
+   - **Path A:** Inspects one exported JPEG/TIFF read-only without touching the original file and writes reviewable Markdown/JSON reports plus a deterministic `.zorya-proposal.xmp` sidecar only into an explicit `--out-dir` when `ZORYA_READ_ONLY=false`.
+   - **Path B:** Creates a **Virtual Copy** (`Zorya AI v1`) and pre-edit **Develop Snapshot** (`Zorya Before Edit`), records **named Develop History steps**, compares rendered before/after previews, runs bounded correction passes (`<= 2` default, max `3`), and pauses for human review when confidence drops.
 5. **Privacy-Gated Model Router (`zero secrets in code`):**
-   - **Ollama (local):** Default for high-volume work and all data that must stay on the laptop.
-   - **Gemini API:** Vision analysis and second opinion **only** with explicit per-batch cloud authorization on downscaled previews (`<= 1280px`) and stripped EXIF.
-   - **Groq:** Fast classification, scene grouping summaries, and concise plain-language explanations (requires explicit per-batch cloud authorization; receives zero image bytes, client names, or paths).
+   - **Ollama (local):** Default for high-volume work and all data that must stay on the laptop when `ZORYA_AI_ENABLED=true`.
+   - **Gemini API:** Vision analysis and second opinion **only** with `ZORYA_AI_ENABLED=true` and explicit per-batch cloud authorization on downscaled previews (`<= 1280px`) and stripped EXIF.
+   - **Groq:** Fast classification, scene grouping summaries, and concise plain-language explanations (requires `ZORYA_AI_ENABLED=true` and explicit per-batch cloud authorization; receives zero image bytes, client names, or paths).
    - **Google Colab (optional):** Temporary heavy-batch runner via sanitized file-based bundles (`exportColabBatchBundle`) with zero saved credentials.
 6. **Editable Style Profile & Sanitized Batch Reports:**
    - [`config/style-profile.default.json`](./config/style-profile.default.json) defines shoot-type bounds layered onto an **immutable professional quality floor**; preferences update **only** on explicit human approvals and corrections.
@@ -35,56 +41,61 @@ Forked from [`Automaat/lightroom-mcp`](https://github.com/Automaat/lightroom-mcp
 
 ---
 
-## Windows Installation for Adobe Lightroom Classic
+## Windows Setup (Acer Nitro 5): Path A & Path B Side by Side
 
-### Prerequisites
-- **Windows 10 or Windows 11 (64-bit)**
-- **Adobe Lightroom Classic** (v13.3+ recommended for native AI Subject/Sky/People masks; SDK minimum 8.0+)
-- **Node.js 22+** (LTS)
-- *(Optional, recommended for 100% local AI)* [**Ollama for Windows**](https://ollama.com) running on `http://127.0.0.1:11434`
+### Shared Build (Required for Both Paths)
+- **Windows 10 or Windows 11 (64-bit)**, **Node.js 22+ (LTS)**, **Git for Windows**
+```powershell
+git clone https://github.com/zorya-suite/zorya-lightroom-ai.git C:\Dev\zorya-lightroom-ai
+cd C:\Dev\zorya-lightroom-ai\server
+npm ci
+npm run build
+```
 
-### Step-by-Step Windows Setup
-
-1. **Clone & build the local MCP server:**
+### Path A — Adobe Lightroom Desktop (Normal / Cloud-Based, No Plugin)
+1. Export **one** photo (JPEG or TIFF) from Lightroom desktop into `C:\ZoryaScratch\RoundTrip\`.
+2. Inspect the photo read-only (default `ZORYA_AI_ENABLED=false`, `ZORYA_READ_ONLY=true`):
    ```powershell
-   git clone -b feat/v1-zorya-lightroom-ai https://github.com/zorya-suite/zorya-lightroom-ai.git
-   cd zorya-lightroom-ai\server
-   npm ci
-   npm run build
+   npm run roundtrip -- --help
+   npm run roundtrip -- --photo "C:\ZoryaScratch\RoundTrip\photo.jpg" --shoot-type portrait
    ```
+3. To write the reviewable Markdown/JSON report and `.zorya-proposal.xmp` sidecar into a separate output folder:
+   ```powershell
+   $env:ZORYA_READ_ONLY = "false"
+   npm run roundtrip -- --photo "C:\ZoryaScratch\RoundTrip\photo.jpg" --shoot-type portrait --out-dir "C:\ZoryaScratch\RoundTrip\out"
+   ```
+4. Review the report and `.zorya-proposal.xmp` sidecar manually, then re-import or apply approved adjustments in Lightroom desktop.
 
-2. **Install the Lightroom Classic Lua plug-in:**
+### Path B — Adobe Lightroom Classic (Opt-In Lua Plugin + MCP Server)
+Only if you choose to install **Adobe Lightroom Classic** (v13.3+ recommended):
+1. **Install the Lightroom Classic Lua plug-in:**
    ```powershell
    node dist/index.js install-plugin
    ```
-   This copies `LightroomMCP.lrplugin` into:
-   `%APPDATA%\Adobe\Lightroom\Modules\LightroomMCP.lrplugin`
-   *(Alternatively, in Lightroom Classic open **File -> Plug-in Manager... -> Add** and select `plugin\LightroomMCP.lrplugin`.)*
-
-3. **Verify plug-in startup & external auth token:**
-   - Restart Lightroom Classic (using an **isolated test catalog** first—see [Manual Verification Checklist](./docs/WINDOWS_MANUAL_TEST_CHECKLIST.md)).
+   This copies `LightroomMCP.lrplugin` into `%APPDATA%\Adobe\Lightroom\Modules\LightroomMCP.lrplugin`.
+   *(Alternatively, in Lightroom Classic open **File -> Plug-in Manager... -> Add** and select `C:\Dev\zorya-lightroom-ai\plugin\LightroomMCP.lrplugin`.)*
+2. **Verify plug-in startup & external auth token:**
+   - Restart Lightroom Classic using an **isolated test catalog** first (see [Manual Verification Checklist](./docs/WINDOWS_MANUAL_TEST_CHECKLIST.md)).
    - Open **File -> Plug-in Manager... -> Lightroom MCP** and confirm status is **Installed and running** on `127.0.0.1:58763` (request) and `127.0.0.1:58764` (response).
-   - The plug-in automatically writes a 256-bit localhost token outside the repository at:
-     `%USERPROFILE%\.config\lightroom-mcp\token`
+   - The plug-in automatically writes a 256-bit localhost token outside the repository at `%USERPROFILE%\.config\lightroom-mcp\token`.
    - *Windows Hyper-V / WinNAT Port Note:* If Windows reserves ports `58763`–`58764` (`netsh int ipv4 show excludedportrange protocol=tcp`), choose two open ports in Plug-in Manager and set `LIGHTROOM_MCP_REQUEST_PORT` and `LIGHTROOM_MCP_RESPONSE_PORT`.
-
-4. **Configure external untracked directory (`%APPDATA%\zorya-lightroom-ai`):**
+3. **Configure external untracked directory (`%APPDATA%\zorya-lightroom-ai`):**
    - Runtime style profile: `%APPDATA%\zorya-lightroom-ai\style-profile.json` (auto-seeded from `config\style-profile.default.json`).
    - Local XMP preset index: `%APPDATA%\zorya-lightroom-ai\user-presets-index.json`.
-   - Optional model router config: `%APPDATA%\zorya-lightroom-ai\router.json` (or environment variables `OLLAMA_HOST`, `GEMINI_API_KEY`, `GROQ_API_KEY`). **Never commit API keys or tokens into the repository.**
+   - Optional model router config: `%APPDATA%\zorya-lightroom-ai\router.json` (or environment variables with blank defaults in repo: `OLLAMA_HOST`, `GEMINI_API_KEY`, `GROQ_API_KEY`). **Never commit API keys or tokens into the repository.**
 
 ---
 
-## Safety Modes: Read-Only & Allowed-Catalog Lock
+## Safety Modes: AI Gate, Read-Only & Allowed-Catalog Lock
 
 | Environment Variable / Flag | Default on Launch | Behavior |
 | --- | --- | --- |
 | `ZORYA_AI_ENABLED` | **`false`** | **AI gate OFF by default.** Blocks all local/cloud model calls until explicitly set to `true`. |
-| `LIGHTROOM_MCP_READ_ONLY` / `--read-only` | **`true`** | Hides all write tools and refuses file-writing preview options (`save_to`, `render="export"`). |
-| `LIGHTROOM_MCP_ALLOWED_CATALOGS` | **Locked (no writes)** | Even when `LIGHTROOM_MCP_READ_ONLY=false`, every write is refused until `LIGHTROOM_MCP_ALLOWED_CATALOGS` lists the exact absolute `.lrcat` file or parent folder (semicolon-separated on Windows). |
-| `LIGHTROOM_MCP_TOOLSETS` / `--toolsets` | `core` | Enable `core,develop,masks` or `all` when running Develop recipes and SDK masks. |
+| `ZORYA_READ_ONLY` / `LIGHTROOM_MCP_READ_ONLY` / `--read-only` | **`true`** | Blocks Path A output writes (`--out-dir`), hides Path B write tools, and refuses file-writing preview options (`save_to`, `render="export"`). |
+| `LIGHTROOM_MCP_ALLOWED_CATALOGS` | **Locked (no writes)** | Even when `LIGHTROOM_MCP_READ_ONLY=false`, every Classic write is refused until `LIGHTROOM_MCP_ALLOWED_CATALOGS` lists the exact absolute `.lrcat` file or parent folder (semicolon-separated on Windows). |
+| `LIGHTROOM_MCP_TOOLSETS` / `--toolsets` | `core` | Enable `core,develop,masks` or `all` when running Develop recipes and SDK masks in Path B. |
 
-To unlock writes **strictly** for an isolated Windows test catalog:
+To unlock Path B writes **strictly** for an isolated Windows test catalog:
 ```powershell
 $env:LIGHTROOM_MCP_READ_ONLY = "false"
 $env:LIGHTROOM_MCP_ALLOWED_CATALOGS = "C:\ZoryaScratch\Catalog\ZoryaTest.lrcat"

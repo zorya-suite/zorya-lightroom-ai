@@ -6,3 +6,7 @@ export * from "./model-router.js";
 export * from "./recipe-engine.js";
 export * from "./safe-apply.js";
 export * from "./batch-report.js";
+// PT-BR: Exporta o avaliador local foto a foto do Caminho A (Lightroom desktop, sem plugin).
+// EN-GB: Exports the Path A photo-by-photo local round-trip evaluator (Lightroom desktop, no plugin).
+// AI-CTX: Keeps Path A CLI logic reusable and testable via the shared zorya barrel.
+export * from "./roundtrip.js";
