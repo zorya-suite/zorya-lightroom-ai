@@ -1,17 +1,30 @@
 name: CI
 
+# PT-BR: Dispara o CI em push para main, pull requests contra main e execução manual (workflow_dispatch).
+# EN-GB: Trigger CI on push to main, pull requests targeting main, and manual dispatch (workflow_dispatch).
+# AI-CTX: Ensures fork workflows can be verified manually and automatically on PRs/main without missing triggers.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# PT-BR: Permissão mínima de leitura do repositório; nenhum segredo ou escrita necessária no CI.
+# EN-GB: Least-privilege read-only repository permission; no secrets or writes required in CI.
+# AI-CTX: Enforces read-only GITHUB_TOKEN scope for all CI jobs.
 permissions:
   contents: read
+
+# PT-BR: Mantém o gate de IA desligado por padrão no CI (zero segredos, zero chamadas externas).
+# EN-GB: Keep the AI gate OFF by default in CI (zero secrets, zero external AI calls).
+# AI-CTX: Explicit ZORYA_AI_ENABLED=false guarantees deterministic offline test execution.
+env:
+  ZORYA_AI_ENABLED: 'false'
 
 jobs:
   build-and-test:
