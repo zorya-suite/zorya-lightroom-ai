@@ -141,10 +141,43 @@ Use this path **only** if you explicitly choose to install **Adobe Lightroom Cla
 
 ---
 
-## 6. Single Remaining Manual Step on the Nitro 5
+## 6. Synthetic Dry-Run Harness (`npm run dry-run`, No Real Catalog)
 
-Everything inside the repository (Path A local round-trip CLI, Path B Classic Lua plugin + MCP bridge, `ZORYA_AI_ENABLED=false` default, `ZORYA_READ_ONLY=true` / `LIGHTROOM_MCP_READ_ONLY=true` defaults, localhost-only socket binding, tests, release packaging check, and docs) is complete and verified. Nothing has been installed inside Adobe from this remote environment. The **only remaining manual step** happens locally on your Acer Nitro 5:
+Before touching any real Lightroom installation on the Nitro 5, you can run the offline synthetic dry-run harness:
 
-1. Clone or pull `main` into `C:\Dev\zorya-lightroom-ai` and run `npm ci && npm run build` in `server/`.
-2. Set any optional local environment variables (keeping API keys blank unless explicitly opting in) and register the MCP server in your local client if using Path B.
-3. Use **Path A** immediately with Lightroom desktop (`npm run roundtrip -- ...`), and/or install **Lightroom Classic** by your own choice if you want **Path B** (**File > Plug-in Manager... > Add** `LightroomMCP.lrplugin`).
+```powershell
+cd C:\Dev\zorya-lightroom-ai\server
+npm run dry-run
+# Or structured JSON output:
+npm run dry-run -- --json
+```
+
+### What the Synthetic Dry-Run Harness Proves
+- **Zero real catalog / photo access:** Creates code-generated synthetic JPEG/TIFF/JSON fixtures strictly inside the OS temp directory (`os.tmpdir()`), refuses `.lrcat` or non-temp sandbox paths, and cleans up automatically.
+- **Path A (Lightroom desktop round-trip):** Input parsing, 11-criterion rubric validation, read-only default (`ZORYA_READ_ONLY=true`), deterministic XMP proposal preview, error handling (missing files, malformed JSON, corrupted JPEG, out-of-range/generative recipes, `--batch` flags), unsafe `--out-dir` refusal (`.lrcat` paths, catalog folders, input-file overwrites), and repeat-run idempotency.
+- **Path B (Lightroom Classic MCP + safe-apply):** CLI/startup safe defaults (`LIGHTROOM_MCP_READ_ONLY=true`, `LIGHTROOM_MCP_ALLOWED_CATALOGS` locked), read-only tool filtering, schema validation, catalog-guard refusal of unlisted/production `.lrcat` paths, and Virtual Copy + Snapshot action planning against an in-memory mock bridge.
+- **AI Gate Fail-Closed:** `ZORYA_AI_ENABLED=false` blocks all local/cloud model routing and Path A `--use-ai`; missing cloud consent or missing `GEMINI_API_KEY` fails closed with `0` network calls.
+
+### What the Synthetic Dry-Run Harness Does NOT Prove
+- Live **Adobe Lightroom desktop** export/re-import UX or XMP sidecar import behaviour on Windows.
+- Live **Adobe Lightroom Classic** `LrSdk` Lua plugin loading (`LightroomMCP.lrplugin`), localhost TCP socket bind (`127.0.0.1:58763/58764`), or Windows Hyper-V/WinNAT port exclusions.
+- Actual SQLite `.lrcat` catalog writes, Virtual Copy / Snapshot rendering, real RAW decoding, or visual grading quality on real client photos.
+
+---
+
+## 7. Remaining Manual Step on the Nitro 5 (Still Pending)
+
+> **BACKUP WARNING:** Before opening Lightroom or testing any catalog operation on your Acer Nitro 5, **back up your real Lightroom catalog (`.lrcat`) and photos**. Never point `LIGHTROOM_MCP_ALLOWED_CATALOGS` or Path A `--out-dir` at a real production/client catalog; use an isolated scratch catalog (`C:\ZoryaScratch\Catalog\ZoryaTest.lrcat`) and copied non-client test photos first.
+
+Everything inside the repository is verified offline via CI and `npm run dry-run`. Nothing has been installed inside Adobe from remote environments. Your remaining local session on the Nitro 5 is strictly:
+
+1. Pull `main` into `C:\Dev\zorya-lightroom-ai`, then run in `server\`:
+   ```powershell
+   npm ci
+   npm run build
+   npm run dry-run
+   ```
+2. Keep `ZORYA_AI_ENABLED=false` and `ZORYA_READ_ONLY=true` / `LIGHTROOM_MCP_READ_ONLY=true` on first run (all API keys blank unless explicitly opting in).
+3. **Path A (Lightroom desktop):** Export 1 copied test JPEG/TIFF to `C:\ZoryaScratch\RoundTrip\` and run `npm run roundtrip -- --photo "C:\ZoryaScratch\RoundTrip\<file>.jpg" --shoot-type portrait`.
+4. **Path B (Lightroom Classic, opt-in):** Back up any existing catalog, create `C:\ZoryaScratch\Catalog\ZoryaTest.lrcat` (hold **Alt** at launch), run `node dist/index.js install-plugin`, verify **File > Plug-in Manager... > Lightroom MCP** is running on `127.0.0.1:58763/58764`, and complete [`docs/WINDOWS_MANUAL_TEST_CHECKLIST.md`](./WINDOWS_MANUAL_TEST_CHECKLIST.md).
+

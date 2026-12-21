@@ -27,7 +27,8 @@
     "prepare": "npm run build",
     "prepack": "node scripts/stage-plugin.mjs",
     "prepublishOnly": "npm run build",
-    "roundtrip": "node dist/roundtrip-bin.js"
+    "roundtrip": "node dist/roundtrip-bin.js",
+    "dry-run": "node dist/dry-run-bin.js"
   },
   "keywords": [
     "mcp",
