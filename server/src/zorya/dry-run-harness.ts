@@ -13,6 +13,12 @@ import { resolveStartupConfig } from "../startup-config.js";
 import { createCallToolHandler, type ToolResponse } from "../tool-handler.js";
 import { validateToolArgs } from "../validate-args.js";
 import {
+  assertPathWithinBase,
+  assertSafeXmpPayload,
+  canonicalizePathWithAncestors,
+  SecurityGuardError,
+} from "./io-guard.js";
+import {
   AI_GATE_ENV,
   AiGateDisabledError,
   CloudAuthorizationError,
@@ -70,22 +76,11 @@ export interface DryRunCliResult {
   report?: DryRunHarnessReport;
 }
 
-// PT-BR: Normaliza caminho para comparação segura entre POSIX e Windows sem acessar catálogo real.
-// EN-GB: Normalises a path for safe comparison across POSIX and Windows without touching any real catalog.
-// AI-CTX: Uses realpathSync when the path exists so symlinks (e.g. /var -> /private/var) match os.tmpdir().
+// PT-BR: Normaliza caminho subindo todos os ancestrais existentes para comparação segura entre POSIX e Windows.
+// EN-GB: Normalises a path by walking up all existing ancestors for safe comparison across POSIX and Windows.
+// AI-CTX: Delegates to canonicalizePathWithAncestors so nested non-existent folders after a symlink cannot bypass tmpdir containment.
 function canonicalizeForContainment(targetPath: string): string {
-  const resolved = path.resolve(targetPath);
-  let canonical = resolved;
-  try {
-    canonical = fs.realpathSync(resolved);
-  } catch {
-    const parent = path.dirname(resolved);
-    try {
-      canonical = path.join(fs.realpathSync(parent), path.basename(resolved));
-    } catch {
-      canonical = resolved;
-    }
-  }
+  const canonical = canonicalizePathWithAncestors(targetPath);
   return process.platform === "win32" || process.platform === "darwin"
     ? canonical.toLowerCase()
     : canonical;
@@ -328,6 +323,83 @@ export async function runSyntheticDryRunHarness(
       return {
         summary: "Sandbox guard explicitly refused user home directory outside os.tmpdir().",
         planned_actions: ["refuse_sandbox_path(outside_tmpdir)"],
+      };
+    });
+
+    recordCheck(checks, "safety_refuses_traversal_symlinks_and_unsafe_xmp", "safety", () => {
+      const planned: string[] = [];
+
+      let traversalRefused = false;
+      try {
+        assertPathWithinBase(inputDir, "../outside.xmp", "Synthetic traversal probe");
+      } catch (err) {
+        traversalRefused = err instanceof SecurityGuardError && err.code === "SECURITY_PATH_TRAVERSAL";
+      }
+      expectCondition(traversalRefused, "Path guard failed to refuse ../ traversal.");
+      planned.push("refuse_path_traversal(../)");
+
+      if (path.sep !== "\\") {
+        let backslashRefused = false;
+        try {
+          assertPathWithinBase(inputDir, "..\\outside.xmp", "Synthetic backslash traversal probe");
+        } catch (err) {
+          backslashRefused = err instanceof SecurityGuardError && err.code === "SECURITY_PATH_TRAVERSAL";
+        }
+        expectCondition(backslashRefused, "Path guard failed to refuse ..\\ traversal.");
+        planned.push("refuse_backslash_traversal(..\\)");
+      }
+
+      const linkOutPath = path.join(workspaceDir, "symlink-to-home");
+      let symlinkCreated = false;
+      try {
+        fs.symlinkSync(os.homedir(), linkOutPath, "dir");
+        symlinkCreated = true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EPERM" && code !== "EACCES") throw err;
+      }
+      if (symlinkCreated) {
+        let nestedSymlinkRefused = false;
+        try {
+          assertSyntheticSandboxDir(path.join(linkOutPath, "nonexistent", "deep"));
+        } catch (err) {
+          nestedSymlinkRefused = /outside os\.tmpdir\(\)/i.test((err as Error).message);
+        }
+        expectCondition(nestedSymlinkRefused, "Sandbox guard failed to refuse nested path behind escaping symlink.");
+        planned.push("refuse_nested_symlink_escape");
+      }
+
+      const unsafeXmlSamples = [
+        {
+          label: "custom_entity",
+          xml: `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="&xxe;"/></rdf:RDF></x:xmpmeta>`,
+          expectedCode: "SECURITY_XXE_REJECTED",
+        },
+        {
+          label: "processing_instruction",
+          xml: `<?php system("id"); ?><x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"/>`,
+          expectedCode: "SECURITY_XXE_REJECTED",
+        },
+        {
+          label: "numeric_null_entity",
+          xml: `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="a&#x00;b"/></rdf:RDF></x:xmpmeta>`,
+          expectedCode: "SECURITY_NULL_BYTE",
+        },
+      ];
+      for (const sample of unsafeXmlSamples) {
+        let rejected = false;
+        try {
+          assertSafeXmpPayload(sample.xml);
+        } catch (err) {
+          rejected = err instanceof SecurityGuardError && err.code === sample.expectedCode;
+        }
+        expectCondition(rejected, `XML guard failed to reject ${sample.label}.`);
+        planned.push(`refuse_unsafe_xmp(${sample.label})`);
+      }
+
+      return {
+        summary: "Path, nested symlink, and XML/XMP guards refused traversal, escaping symlinks, custom entities, PIs, and numeric null refs in dry mode.",
+        planned_actions: planned,
       };
     });
 

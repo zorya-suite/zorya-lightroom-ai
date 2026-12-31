@@ -10,6 +10,7 @@ import {
   MAX_RECIPE_JSON_BYTES,
   MAX_STYLE_PROFILE_BYTES,
   MAX_XMP_BYTES,
+  MAX_XMP_TAG_COUNT,
   SecurityGuardError,
   writeFileSafe,
 } from "../src/zorya/io-guard.js";
@@ -378,5 +379,35 @@ describe("Zorya I/O, XMP/XXE Security Hardening & E2E Synthetic Path A Round-Tri
     expect(run3Overwrite.ok).toBe(true);
     expect(fs.readFileSync(xmpPath, "utf8")).toBe(xmpRaw);
     expect(sha256(fs.readFileSync(photoPath))).toBe(originalHash);
+  });
+
+  // 6. Hardened XML/XMP constructs & cross-platform backslash traversal
+  it("rejects custom XML entities, disallowed PIs, numeric null refs, control chars, tag bombs, and backslash traversal", () => {
+    const validPredefined = `<?xml version="1.0"?><?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;" crs:Exposure2012="0.1"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+    expect(() => assertSafeXmpPayload(validPredefined)).not.toThrow();
+
+    const customEntity = `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="&secret;"/></rdf:RDF></x:xmpmeta>`;
+    expect(() => assertSafeXmpPayload(customEntity)).toThrow(/custom entity reference/i);
+
+    const disallowedPi = `<?target data?><x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"/>`;
+    expect(() => assertSafeXmpPayload(disallowedPi)).toThrow(/processing instruction/i);
+
+    const numericNullDec = `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="&#0;"/></rdf:RDF></x:xmpmeta>`;
+    const numericNullHex = `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="&#x00;"/></rdf:RDF></x:xmpmeta>`;
+    expect(() => assertSafeXmpPayload(numericNullDec)).toThrow(/numeric null character/i);
+    expect(() => assertSafeXmpPayload(numericNullHex)).toThrow(/numeric null character/i);
+
+    const controlChar = `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"><rdf:RDF><rdf:Description crs:Name="bad\u0007bell"/></rdf:RDF></x:xmpmeta>`;
+    expect(() => assertSafeXmpPayload(controlChar)).toThrow(/control character/i);
+
+    const tagBomb = `<x:xmpmeta xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">${"<a/>".repeat(MAX_XMP_TAG_COUNT + 1)}</x:xmpmeta>`;
+    expect(() => assertSafeXmpPayload(tagBomb)).toThrow(/tag count/i);
+
+    if (path.sep !== "\\") {
+      const baseDir = makeTempDir();
+      expect(() => assertPathWithinBase(baseDir, "..\\escape.xmp", "Backslash probe")).toThrow(
+        /backslash path traversal/i,
+      );
+    }
   });
 });
