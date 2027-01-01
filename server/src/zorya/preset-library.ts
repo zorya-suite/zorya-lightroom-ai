@@ -379,6 +379,21 @@ export function loadBundledOpenSourcePresets(bundledDir: string = DEFAULT_BUNDLE
     throw new Error(`Invalid bundled preset manifest at ${manifestPath}.`);
   }
 
+  const declaredFiles = new Set(
+    manifest.presets
+      .map((entry) => (typeof entry.file === "string" ? entry.file : ""))
+      .filter(Boolean),
+  );
+  const presetExtensions = new Set([".xmp", ".lrtemplate", ".dcp"]);
+  const unlistedFiles = fs.readdirSync(bundledDir)
+    .filter((entry) => presetExtensions.has(path.extname(entry).toLowerCase()) && !declaredFiles.has(entry))
+    .sort();
+  if (unlistedFiles.length > 0) {
+    throw new PresetLicenseError(
+      `Bundled preset directory (${bundledDir}) contains unlisted preset file(s) without manifest/license verification: ${unlistedFiles.join(", ")}.`,
+    );
+  }
+
   return manifest.presets.map((entry) => {
     const fileName = typeof entry.file === "string" ? entry.file : "";
     if (!fileName) {

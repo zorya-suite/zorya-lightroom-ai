@@ -80,6 +80,66 @@ describe('preset-library metadata validation, license gating, and redistribution
     expect(() => loadBundledOpenSourcePresets(fakeDir)).toThrow(PresetLicenseError);
   });
 
+  it('refuses loading a bundled preset directory containing unlisted preset files', () => {
+    const fakeDir = path.join(tmpDir, 'unlisted-bundle');
+    fs.mkdirSync(fakeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeDir, 'LICENSE'),
+      'MIT License\nPermission is hereby granted, free of charge, to any person obtaining a copy',
+    );
+    fs.writeFileSync(path.join(fakeDir, 'manifest.json'), JSON.stringify({ presets: [] }));
+    fs.writeFileSync(path.join(fakeDir, 'Unverified Free Pack.xmp'), SAMPLE_SCALAR_XMP);
+    expect(() => loadBundledOpenSourcePresets(fakeDir)).toThrow(PresetLicenseError);
+  });
+
+  it('verifies THIRD_PARTY_NOTICES.md attributes the bundled MIT pack and every bundled preset file', () => {
+    const repoRoot = path.resolve(process.cwd(), '..');
+    const bundledDir = path.join(repoRoot, 'presets', 'bundled', 'emulsion-mit');
+    const manifest = JSON.parse(fs.readFileSync(path.join(bundledDir, 'manifest.json'), 'utf8')) as {
+      pack_id: string;
+      upstream_repository: string;
+      copyright: string;
+      license: string;
+      license_file: string;
+      presets: Array<{ file: string; license: string; redistribution_allowed: boolean }>;
+    };
+    const notices = fs.readFileSync(path.join(repoRoot, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+
+    expect(manifest.license).toBe('MIT');
+    expect(fs.existsSync(path.join(bundledDir, manifest.license_file))).toBe(true);
+    expect(notices).toContain(manifest.upstream_repository);
+    expect(notices).toContain(manifest.copyright);
+    for (const preset of manifest.presets) {
+      expect(preset.redistribution_allowed).toBe(true);
+      expect(preset.license).toMatch(/MIT/);
+      expect(notices).toContain(preset.file);
+    }
+  });
+
+  it('contains no preset files (.xmp, .lrtemplate, .dcp) outside presets/bundled/emulsion-mit', () => {
+    const repoRoot = path.resolve(process.cwd(), '..');
+    const allowedDir = path.join(repoRoot, 'presets', 'bundled', 'emulsion-mit');
+    const presetExts = new Set(['.xmp', '.lrtemplate', '.dcp']);
+    const strayFiles: string[] = [];
+
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'dist') {
+          continue;
+        }
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (presetExts.has(path.extname(entry.name).toLowerCase()) && !full.startsWith(allowedDir + path.sep)) {
+          strayFiles.push(path.relative(repoRoot, full));
+        }
+      }
+    };
+
+    walk(repoRoot);
+    expect(strayFiles).toEqual([]);
+  });
+
   it('rejects incomplete or malformed preset metadata records', () => {
     expect(() => validatePresetRecord(null)).toThrow(/must be an object/);
     expect(() => validatePresetRecord({ name: '' })).toThrow(/name/);
