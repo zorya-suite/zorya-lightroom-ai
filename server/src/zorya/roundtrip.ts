@@ -63,6 +63,11 @@ const FORBIDDEN_BATCH_FLAGS: ReadonlySet<string> = new Set([
   "--recipes",
   "--copy-baseline",
   "--baseline-copy",
+  "--all",
+  "--multi",
+  "--sync",
+  "--glob",
+  "--list",
 ]);
 
 export interface RoundtripCliOptions {
@@ -88,6 +93,7 @@ export interface InspectedExportPhoto {
 export interface RoundtripReportDocument {
   schema_version: "1.0.0";
   path_mode: "path_a_local_roundtrip";
+  single_photo_locked: true;
   ai_enabled: boolean;
   read_only: boolean;
   photo_display?: string;
@@ -157,11 +163,11 @@ function assertSingleFileArg(rawValue: string | undefined, flagName: string): st
   }
   assertNoNullBytes(rawValue, flagName);
   const trimmed = rawValue.trim();
-  if (trimmed.includes("*") || trimmed.includes("?")) {
+  if (trimmed.includes("*") || trimmed.includes("?") || trimmed.includes("[") || trimmed.includes("]")) {
     throw new Error(`${flagName} rejects glob patterns ("${trimmed}"); evaluate one photo at a time.`);
   }
-  if (trimmed.includes(",")) {
-    throw new Error(`${flagName} rejects comma-separated batch lists ("${trimmed}"); evaluate one photo at a time.`);
+  if (trimmed.includes(",") || trimmed.includes(";")) {
+    throw new Error(`${flagName} rejects multi-file batch lists ("${trimmed}"); evaluate one photo at a time.`);
   }
   return trimmed;
 }
@@ -446,6 +452,7 @@ function renderMarkdownReport(report: RoundtripReportDocument): string {
     "# Zorya Path A — Single-Photo Local Review Report",
     "",
     `- **Path Mode:** \`${report.path_mode}\``,
+    `- **Single-Photo Lock:** \`${String(report.single_photo_locked)}\``,
     `- **AI Gate (\`ZORYA_AI_ENABLED\`):** \`${String(report.ai_enabled)}\``,
     `- **Read-Only (\`ZORYA_READ_ONLY\`):** \`${String(report.read_only)}\``,
     `- **Shoot Type:** \`${report.shoot_type}\``,
@@ -660,6 +667,7 @@ export async function evaluateRoundtrip(
     const reportForDisk: RoundtripReportDocument = {
       schema_version: "1.0.0",
       path_mode: "path_a_local_roundtrip",
+      single_photo_locked: true,
       ai_enabled: aiEnabled,
       read_only: readOnly,
       ...(opts.photoPath ? { photo_display: redactFilePath(path.resolve(opts.photoPath)) } : {}),
@@ -689,6 +697,7 @@ export async function evaluateRoundtrip(
   const report: RoundtripReportDocument = {
     schema_version: "1.0.0",
     path_mode: "path_a_local_roundtrip",
+    single_photo_locked: true,
     ai_enabled: aiEnabled,
     read_only: readOnly,
     ...(opts.photoPath ? { photo_display: redactFilePath(path.resolve(opts.photoPath)) } : {}),
