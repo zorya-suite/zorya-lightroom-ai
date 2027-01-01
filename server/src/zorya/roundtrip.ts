@@ -6,6 +6,7 @@ import {
   assertNoNullBytes,
   assertNotSymlink,
   assertPathWithinBase,
+  canonicalizePathWithAncestors,
   MAX_EXPORT_IMAGE_BYTES,
   MAX_RECIPE_JSON_BYTES,
   readFileBufferSafe,
@@ -567,7 +568,12 @@ export async function evaluateRoundtrip(
     // EN-GB: Refuse writing into Lightroom catalog (.lrcat) folders, symlinks, or over existing artifacts without --overwrite.
     // AI-CTX: Uses lstatSync + assertPathWithinBase + writeFileSafe to prevent symlink/traversal/silent-overwrite bugs.
     const strippedOutDir = resolvedOutDir.replace(/[\\/]+$/, "").toLowerCase();
-    if (/\.(?:lrcat|lrcat-wal|lrcat-shm|lrcat-data)$/i.test(strippedOutDir)) {
+    const canonicalOutDir = canonicalizePathWithAncestors(resolvedOutDir);
+    const strippedCanonicalOutDir = canonicalOutDir.replace(/[\\/]+$/, "").toLowerCase();
+    if (
+      /\.(?:lrcat|lrcat-wal|lrcat-shm|lrcat-data)$/i.test(strippedOutDir)
+      || /\.(?:lrcat|lrcat-wal|lrcat-shm|lrcat-data)$/i.test(strippedCanonicalOutDir)
+    ) {
       throw new Error(`Refusing to write into Lightroom catalog path: ${redactFilePath(resolvedOutDir)}`);
     }
     let outStat: fs.Stats | undefined;

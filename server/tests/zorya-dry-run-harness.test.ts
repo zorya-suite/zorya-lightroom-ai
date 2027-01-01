@@ -77,6 +77,18 @@ describe("Zorya Synthetic Dry-Run Harness (No Real Catalog)", () => {
     expect(() =>
       assertSyntheticSandboxDir(process.cwd()),
     ).toThrow(/outside the repository/i);
+
+    const dir = makeTempDir();
+    const escapeLink = path.join(dir, "escape-to-home");
+    try {
+      fs.symlinkSync(os.homedir(), escapeLink, "dir");
+      expect(() =>
+        assertSyntheticSandboxDir(path.join(escapeLink, "missing-a", "missing-b")),
+      ).toThrow(/outside os\.tmpdir\(\)/i);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EACCES") throw err;
+    }
   });
 
   it("supports CLI --help, --json, default Markdown output, and fails closed on unsafe --sandbox-dir", async () => {

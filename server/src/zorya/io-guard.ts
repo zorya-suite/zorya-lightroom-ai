@@ -9,6 +9,7 @@ export const MAX_STYLE_PROFILE_BYTES = 512 * 1024;
 export const MAX_XMP_BYTES = 512 * 1024;
 export const MAX_MANIFEST_JSON_BYTES = 512 * 1024;
 export const MAX_EXPORT_IMAGE_BYTES = 64 * 1024 * 1024;
+export const MAX_XMP_TAG_COUNT = 2000;
 
 export type SecurityGuardCode =
   | "SECURITY_NULL_BYTE"
@@ -46,6 +47,15 @@ const FORBIDDEN_XMP_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }>
   { pattern: /<\?xml-stylesheet\b/i, reason: "xml-stylesheet processing instruction is forbidden in XMP" },
 ];
 
+const XML_PREDEFINED_ENTITIES: ReadonlySet<string> = new Set(["amp", "lt", "gt", "quot", "apos"]);
+// eslint-disable-next-line no-control-regex
+const XML_INVALID_CONTROL_CHAR_PATTERN = /[\u0001-\u0008\u000B\u000C\u000E-\u001F]/;
+const NUMERIC_NULL_ENTITY_PATTERN = /&#(?:0+|[xX]0+);/;
+const PROCESSING_INSTRUCTION_PATTERN = /<\?([A-Za-z_][A-Za-z0-9._-]*)\b/g;
+const ALLOWED_PROCESSING_INSTRUCTIONS: ReadonlySet<string> = new Set(["xml", "xpacket"]);
+const NAMED_ENTITY_PATTERN = /&([A-Za-z_][A-Za-z0-9._-]*);/g;
+const BACKSLASH_TRAVERSAL_PATTERN = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+
 // PT-BR: Rejeita bytes nulos (\0) em caminhos de arquivo ou payloads textuais.
 // EN-GB: Rejects null bytes (\0) in file paths or text payloads.
 // AI-CTX: Prevents null-byte path truncation and injection across Node fs calls.
@@ -66,6 +76,33 @@ function isRelativeOutside(rel: string, allowSameAsBase: boolean): boolean {
   return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 
+// PT-BR: Resolve o caminho canônico subindo todos os ancestrais até o primeiro existente no disco.
+// EN-GB: Resolves the canonical path by walking up all ancestors until the first existing directory/file on disk.
+// AI-CTX: Prevents symlink-escape bypasses when nested non-existent subdirectories follow a symlink.
+export function canonicalizePathWithAncestors(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const missingSegments: string[] = [];
+  let probe = resolved;
+
+  while (true) {
+    try {
+      const realProbe = fs.realpathSync(probe);
+      return missingSegments.length > 0
+        ? path.join(realProbe, ...missingSegments.reverse())
+        : realProbe;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        const parent = path.dirname(probe);
+        if (parent === probe) return resolved;
+        missingSegments.push(path.basename(probe));
+        probe = parent;
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 // PT-BR: Garante que targetPath permaneça contido dentro de baseDir (sem escape via .. ou symlink).
 // EN-GB: Ensures targetPath remains strictly contained inside baseDir (no .. traversal or symlink escape).
 // AI-CTX: Validates lexical resolution, intermediate non-symlink segments, and canonical realpath containment.
@@ -77,6 +114,13 @@ export function assertPathWithinBase(
 ): string {
   assertNoNullBytes(baseDir, `${label} base directory`);
   assertNoNullBytes(targetPath, label);
+
+  if (path.sep !== "\\" && targetPath.includes("\\") && BACKSLASH_TRAVERSAL_PATTERN.test(targetPath)) {
+    throw new SecurityGuardError(
+      "SECURITY_PATH_TRAVERSAL",
+      `${label} contains forbidden backslash path traversal sequence.`,
+    );
+  }
 
   const allowSameAsBase = opts.allowSameAsBase ?? false;
   const resolvedBase = path.resolve(baseDir);
@@ -326,8 +370,8 @@ export function writeFileSafe(
   }
 }
 
-// PT-BR: Valida payload XMP antes do parse, bloqueando XXE, DOCTYPE, ENTITY, bytes nulos e excesso de tamanho.
-// EN-GB: Validates an XMP payload prior to parsing, blocking XXE, DOCTYPE, ENTITY, null bytes, and oversized inputs.
+// PT-BR: Valida payload XMP antes do parse, bloqueando XXE, DOCTYPE, ENTITY, bytes nulos, entidades customizadas e excesso de tamanho/tags.
+// EN-GB: Validates an XMP payload prior to parsing, blocking XXE, DOCTYPE, ENTITY, null bytes, custom entities, and oversized inputs/tag counts.
 // AI-CTX: Centralizes XMP/XML security checks for both preset loading and Path A round-trip verification.
 export function assertSafeXmpPayload(xmlContent: string, maxBytes: number = MAX_XMP_BYTES): void {
   if (typeof xmlContent !== "string" || xmlContent.trim() === "") {
@@ -343,6 +387,20 @@ export function assertSafeXmpPayload(xmlContent: string, maxBytes: number = MAX_
     );
   }
 
+  if (XML_INVALID_CONTROL_CHAR_PATTERN.test(xmlContent)) {
+    throw new SecurityGuardError(
+      "SECURITY_MALFORMED_XMP",
+      "XMP payload contains forbidden XML 1.0 control character.",
+    );
+  }
+
+  if (NUMERIC_NULL_ENTITY_PATTERN.test(xmlContent)) {
+    throw new SecurityGuardError(
+      "SECURITY_NULL_BYTE",
+      "XMP payload contains forbidden numeric null character reference.",
+    );
+  }
+
   for (const rule of FORBIDDEN_XMP_PATTERNS) {
     if (rule.pattern.test(xmlContent)) {
       throw new SecurityGuardError(
@@ -350,5 +408,33 @@ export function assertSafeXmpPayload(xmlContent: string, maxBytes: number = MAX_
         `Unsafe XML/XMP construct rejected: ${rule.reason}.`,
       );
     }
+  }
+
+  for (const match of xmlContent.matchAll(PROCESSING_INSTRUCTION_PATTERN)) {
+    const target = match[1].toLowerCase();
+    if (!ALLOWED_PROCESSING_INSTRUCTIONS.has(target)) {
+      throw new SecurityGuardError(
+        "SECURITY_XXE_REJECTED",
+        `Unsafe XML/XMP construct rejected: processing instruction <?${match[1]} is forbidden in XMP.`,
+      );
+    }
+  }
+
+  for (const match of xmlContent.matchAll(NAMED_ENTITY_PATTERN)) {
+    const entity = match[1];
+    if (!XML_PREDEFINED_ENTITIES.has(entity)) {
+      throw new SecurityGuardError(
+        "SECURITY_XXE_REJECTED",
+        `Unsafe XML/XMP construct rejected: custom entity reference &${entity}; is forbidden in XMP.`,
+      );
+    }
+  }
+
+  const tagMatches = xmlContent.match(/<[A-Za-z_]/g);
+  if (tagMatches && tagMatches.length > MAX_XMP_TAG_COUNT) {
+    throw new SecurityGuardError(
+      "SECURITY_MALFORMED_XMP",
+      `XMP payload exceeds maximum allowed XML tag count (${tagMatches.length} > ${MAX_XMP_TAG_COUNT}).`,
+    );
   }
 }
