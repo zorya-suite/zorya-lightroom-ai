@@ -159,7 +159,7 @@ describe("Adversarial XMP, fetch-blocking, and fail-closed gate tests", () => {
           task: "high_volume_local",
           prompt: "Synthetic adversarial prompt",
           batchId: "batch-adv-01",
-          exif: { camera: "SyntheticCam" },
+          rawExif: { camera: "SyntheticCam" },
         }),
       ).rejects.toBeInstanceOf(AiGateDisabledError);
 
