@@ -260,7 +260,8 @@ export function exportColabDenoiseBundle(opts: {
     authorization: opts.authorization,
   });
 
-  if (!Array.isArray(opts.items) || opts.items.length === 0) {
+  const rawItems: unknown = opts.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new ColabDenoiseValidationError("Colab denoise bundle requires at least one item.");
   }
   if (opts.items.length > config.maxItemsPerBatch) {
