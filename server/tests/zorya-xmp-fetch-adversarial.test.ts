@@ -7,9 +7,9 @@ import {
   AI_PAID_COST_ENV,
   AiGateDisabledError,
   loadRouterConfig,
+  ModelRouter,
   parseAiGate,
   parsePaidAiGate,
-  routeModelRequest,
 } from "../src/zorya/model-router.js";
 import {
   PATH_B_ENABLED_ENV,
@@ -136,23 +136,31 @@ describe("Adversarial XMP, fetch-blocking, and fail-closed gate tests", () => {
   });
 
   describe("Zero network/fetch and zero catalog/photo access when gates are false", () => {
-    it("blocks routeModelRequest before any fetch or external I/O when AI gate is false", async () => {
+    it("blocks ModelRouter.dispatch before any fetch or external I/O when AI gate is false", async () => {
       const config = loadRouterConfig({
         ZORYA_CONFIG_DIR: path.join(tmpDir, "empty-config"),
         [AI_GATE_ENV]: "false",
         [AI_PAID_COST_ENV]: "false",
       });
 
+      const router = new ModelRouter(config);
+      expect(router.isAiEnabled()).toBe(false);
+      expect(router.isPaidCloudAllowed()).toBe(false);
+      expect(() =>
+        router.selectRoute({
+          task: "high_volume_local",
+          prompt: "Synthetic adversarial prompt",
+          batchId: "batch-adv-01",
+        }),
+      ).toThrow(AiGateDisabledError);
+
       await expect(
-        routeModelRequest(
-          {
-            task: "intent",
-            prompt: "Synthetic adversarial prompt",
-            batchId: "batch-adv-01",
-            sanitizedExif: { camera: "SyntheticCam" },
-          },
-          config,
-        ),
+        router.dispatch({
+          task: "high_volume_local",
+          prompt: "Synthetic adversarial prompt",
+          batchId: "batch-adv-01",
+          exif: { camera: "SyntheticCam" },
+        }),
       ).rejects.toBeInstanceOf(AiGateDisabledError);
 
       expect(fetchSpy).not.toHaveBeenCalled();
