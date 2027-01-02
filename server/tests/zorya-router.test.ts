@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isLocalOrPrivateHost, PluginSocket } from '../src/plugin-socket.js';
 import {
+  AiCostNotAuthorizedError,
   AiGateDisabledError,
   CloudAuthorizationError,
   exportColabBatchBundle,
@@ -34,11 +35,32 @@ describe('model router, localhost/private network guard, and privacy gates', () 
       called = true;
       return { text: 'Should never execute' };
     };
-    const defaultCfg = loadRouterConfig({ ZORYA_CONFIG_DIR: tmpDir });
+    fs.writeFileSync(
+      path.join(tmpDir, 'router.json'),
+      JSON.stringify({
+        aiEnabled: true,
+        geminiApiKey: 'file-gemini-should-be-ignored',
+        groqApiKey: 'file-groq-should-be-ignored',
+      }),
+    );
+    const defaultCfg = loadRouterConfig({
+      ZORYA_CONFIG_DIR: tmpDir,
+      GEMINI_API_KEY: 'env-gemini-should-be-ignored',
+      GROQ_API_KEY: 'env-groq-should-be-ignored',
+    });
     expect(defaultCfg.aiEnabled).toBe(false);
+    expect(defaultCfg.allowPaidCloud).toBe(false);
+    expect(defaultCfg.geminiApiKey).toBeUndefined();
+    expect(defaultCfg.groqApiKey).toBeUndefined();
 
     const router = new ModelRouter(defaultCfg, transport);
     expect(router.isAiEnabled()).toBe(false);
+    expect(router.isPaidCloudAllowed()).toBe(false);
+    expect(() => router.selectRoute({
+      task: 'high_volume_local',
+      batchId: 'batch-off',
+      prompt: 'Analyze exposure',
+    })).toThrow(AiGateDisabledError);
     await expect(router.dispatch({
       task: 'high_volume_local',
       batchId: 'batch-off',
@@ -48,6 +70,8 @@ describe('model router, localhost/private network guard, and privacy gates', () 
 
     expect(() => loadRouterConfig({ ZORYA_CONFIG_DIR: tmpDir, ZORYA_AI_ENABLED: 'maybe' }))
       .toThrow(/ZORYA_AI_ENABLED has invalid value/);
+    expect(() => loadRouterConfig({ ZORYA_CONFIG_DIR: tmpDir, ZORYA_ALLOW_PAID_AI: 'maybe' }))
+      .toThrow(/ZORYA_ALLOW_PAID_AI has invalid value/);
   });
 
   it('allows only localhost or RFC1918/RFC4193 private hosts for PluginSocket and OLLAMA_HOST', () => {
@@ -105,15 +129,33 @@ describe('model router, localhost/private network guard, and privacy gates', () 
     expect(calls.length).toBe(1);
   });
 
-  it('blocks second_opinion on Gemini without per-batch consent, and routes Gemini/Groq only with valid consent and downscaled previews', async () => {
+  it('blocks second_opinion on Gemini without paid-cost authorization or per-batch consent, and routes Gemini/Groq only with valid consent, cost authorization, and downscaled previews', async () => {
     let seenPrompt = '';
     const transport: ProviderTransport = async (req) => {
       seenPrompt = req.prompt;
       return { text: `Handled by ${req.provider}`, usage: { total_tokens: 120 } };
     };
+    const cfgNoCost = loadRouterConfig({
+      ZORYA_CONFIG_DIR: tmpDir,
+      ZORYA_AI_ENABLED: 'true',
+      GEMINI_API_KEY: 'env-only-gemini-key',
+      GROQ_API_KEY: 'env-only-groq-key',
+    });
+    expect(cfgNoCost.allowPaidCloud).toBe(false);
+    expect(cfgNoCost.geminiApiKey).toBeUndefined();
+    expect(cfgNoCost.groqApiKey).toBeUndefined();
+    const routerNoCost = new ModelRouter(cfgNoCost, transport);
+    await expect(routerNoCost.dispatch({
+      task: 'second_opinion',
+      batchId: 'batch-42',
+      prompt: 'Check skin tones',
+      preview: { base64Jpeg: 'abc', width: 1024, height: 683 },
+    })).rejects.toThrow(AiCostNotAuthorizedError);
+
     const cfg = loadRouterConfig({
       ZORYA_CONFIG_DIR: tmpDir,
       ZORYA_AI_ENABLED: 'true',
+      ZORYA_ALLOW_PAID_AI: 'true',
       GEMINI_API_KEY: 'env-only-gemini-key',
       GROQ_API_KEY: 'env-only-groq-key',
     });
@@ -253,6 +295,7 @@ describe('model router, localhost/private network guard, and privacy gates', () 
         ZORYA_CONFIG_DIR: tmpDir,
         ZORYA_ROUTER_CONFIG_PATH: routerConfigPath,
         ZORYA_AI_ENABLED: 'true',
+        ZORYA_ALLOW_PAID_AI: 'true',
       });
       const router = new ModelRouter(cfg);
       const auth: PerBatchCloudAuthorization = {
