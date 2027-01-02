@@ -190,7 +190,7 @@ describe("MCP guards without Lightroom Classic", () => {
       "set_develop_settings",
     );
     expect(lockedRefusal?.isError).toBe(true);
-    expect(lockedRefusal?.content[0].text).toContain("locked");
+    expect(lockedRefusal?.content[0].text).toContain("allowed-catalog lock");
 
     const allowedGuard = parseAllowedCatalogs("/tmp/synthetic/allowed", "linux");
     const errorRefusal = await refuseOutsideAllowedCatalogs(
@@ -325,9 +325,14 @@ describe("Static Lua plugin guard invariants (no Classic required)", () => {
   });
 
   it("reports failure cleanly when the plugin directory does not exist", () => {
-    const missingDir = path.join(os.tmpdir(), "zorya-nonexistent-lua-plugin-dir");
-    const report = verifyLuaPluginGuardInvariants(missingDir);
-    expect(report.plugin_dir_exists).toBe(false);
-    expect(report.ok).toBe(false);
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "zorya-lua-missing-"));
+    try {
+      const missingDir = path.join(parent, "nonexistent-plugin-dir");
+      const report = verifyLuaPluginGuardInvariants(missingDir);
+      expect(report.plugin_dir_exists).toBe(false);
+      expect(report.ok).toBe(false);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
   });
 });
