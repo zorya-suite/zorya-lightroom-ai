@@ -109,10 +109,12 @@ describe("Zorya Path A local round-trip CLI", () => {
     expect(res.ok).toBe(true);
     expect(res.exitCode).toBe(0);
     expect(res.writtenFiles).toEqual([]);
+    expect(res.report?.single_photo_locked).toBe(true);
     expect(res.report?.ai_enabled).toBe(false);
     expect(res.report?.read_only).toBe(true);
     expect(res.report?.validation.valid).toBe(true);
     expect(res.report?.rubric_criteria_count).toBe(11);
+    expect(res.stdout).toContain("Single-Photo Lock:");
     expect(fs.readFileSync(photoPath).equals(originalBytes)).toBe(true);
     expect(fs.readdirSync(dir)).toEqual(["synthetic-portrait.jpg"]);
   });
@@ -235,7 +237,7 @@ describe("Zorya Path A local round-trip CLI", () => {
     );
     expect(commaListRes.ok).toBe(false);
     expect(commaListRes.exitCode).toBe(2);
-    expect(commaListRes.stderr).toContain("comma-separated");
+    expect(commaListRes.stderr).toContain("multi-file batch lists");
 
     const repeatedPhotoRes = await runRoundtripCli(
       ["node", "roundtrip-bin.js", "--photo", photoPath, "--photo", photoPath],
@@ -284,5 +286,58 @@ describe("Zorya Path A local round-trip CLI", () => {
     expect(res.exitCode).toBe(0);
     expect(res.report?.recipe?.scene_summary).toContain("800x600");
     expect(fs.readFileSync(tiffPath).equals(tiffBytes)).toBe(true);
+  });
+
+  it("rejects --all, --multi, --sync, semicolon lists, and bracket globs", async () => {
+    const dir = makeTempDir();
+    const photoPath = path.join(dir, "one.jpg");
+    fs.writeFileSync(photoPath, createSyntheticJpegBuffer());
+
+    for (const flag of ["--all", "--multi", "--sync", "--glob", "--list"]) {
+      const res = await runRoundtripCli(["node", "roundtrip-bin.js", flag, "--photo", photoPath], {});
+      expect(res.ok).toBe(false);
+      expect(res.exitCode).toBe(2);
+      expect(res.stderr).toContain("photo-by-photo");
+    }
+
+    const semiRes = await runRoundtripCli(
+      ["node", "roundtrip-bin.js", "--photo", `${photoPath};${photoPath}`],
+      {},
+    );
+    expect(semiRes.ok).toBe(false);
+    expect(semiRes.exitCode).toBe(2);
+    expect(semiRes.stderr).toContain("multi-file batch lists");
+
+    const bracketGlobRes = await runRoundtripCli(
+      ["node", "roundtrip-bin.js", "--photo", path.join(dir, "photo[1-2].jpg")],
+      {},
+    );
+    expect(bracketGlobRes.ok).toBe(false);
+    expect(bracketGlobRes.exitCode).toBe(2);
+    expect(bracketGlobRes.stderr).toContain("glob patterns");
+  });
+
+  it("runs completely offline with zero network calls and zero API keys", async () => {
+    const dir = makeTempDir();
+    const photoPath = path.join(dir, "offline.jpg");
+    fs.writeFileSync(photoPath, createSyntheticJpegBuffer());
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (() => {
+      throw new Error("Network call attempted in Path A offline mode");
+    }) as typeof fetch;
+
+    try {
+      const res = await runRoundtripCli(
+        ["node", "roundtrip-bin.js", "--photo", photoPath, "--shoot-type", "portrait"],
+        {},
+      );
+      expect(res.ok).toBe(true);
+      expect(res.exitCode).toBe(0);
+      expect(res.report?.single_photo_locked).toBe(true);
+      expect(res.report?.ai_enabled).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

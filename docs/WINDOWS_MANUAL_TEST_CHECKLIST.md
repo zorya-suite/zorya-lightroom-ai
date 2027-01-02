@@ -1,20 +1,23 @@
-# Guided Manual Verification Checklist — Isolated Windows Lightroom Classic Test Catalog (`v1`)
+# Guided Manual Verification Checklist — Isolated Windows Lightroom Classic Test Catalog (`v1`, Path B Opt-In Only)
 
-> **CRITICAL SAFETY RULE:** Never run manual verification or experimental recipes against a real production or client Lightroom catalog. Every step below targets a brand-new, isolated throwaway test catalog (`ZoryaTest.lrcat`) containing copied test RAW/JPEG sample images.
+> **COMPATIBILITY NOTE:** If you use **Adobe Lightroom desktop (normal / cloud-based)**, you do **not** need this checklist or Lightroom Classic — stay on **Path A** in [`docs/INSTALL_NITRO5.md`](./INSTALL_NITRO5.md). This checklist applies **only** if you explicitly opt into **Path B** (Adobe Lightroom Classic + Lua plugin).
+>
+> **CRITICAL SAFETY RULE:** Never run manual verification or experimental recipes against a real production or client Lightroom catalog, and never use client photos without exact authorization. Every step below targets a brand-new, isolated throwaway test catalog (`ZoryaTest.lrcat`) containing synthetic or copied non-client test sample images, with **all opt-in gates kept `false`** (`ZORYA_AI_ENABLED=false`, `ZORYA_ALLOW_PAID_AI=false`, `ZORYA_COLAB_DENOISE_ENABLED=false`, `ZORYA_PATH_B_ENABLED=false`, `ZORYA_ALLOW_REAL_PHOTOS=false`, `ZORYA_ALLOW_REAL_CATALOG=false`).
 
 ---
 
-## Phase 1 — Isolated Test Catalog & Sample Folder Setup (Windows 10/11)
+## Phase 1 — Backup & Isolated Test Catalog Setup (Windows 10/11)
 
-1. Create a dedicated scratch folder outside your real photography drives:
+1. [ ] **Backup first:** Before launching Lightroom Classic for testing, back up any existing Lightroom catalog (`.lrcat`) and photos to a separate drive or folder.
+2. [ ] Create a dedicated scratch folder outside your real photography drives:
    ```powershell
    New-Item -ItemType Directory -Force -Path "C:\ZoryaScratch\Catalog", "C:\ZoryaScratch\SamplePhotos", "C:\ZoryaScratch\MyLocalPresets"
    ```
-2. Copy **3 to 5 non-client test RAW/JPEG photos** (e.g., personal test frames: 2 portraits under similar lighting, 1 high-ISO indoor frame, 1 outdoor/landscape frame with a slightly tilted horizon) into `C:\ZoryaScratch\SamplePhotos` — **copy**, never move.
-3. Launch **Adobe Lightroom Classic** while holding **Alt** (to open the *Select Catalog* dialog) -> click **Create a New Catalog...** -> save as:
+3. [ ] Place **3 to 5 synthetic or copied non-client test RAW/JPEG photos** (e.g., synthetic test frames or personal non-client frames: 2 portraits under similar lighting, 1 high-ISO indoor frame, 1 outdoor/landscape frame with a slightly tilted horizon) into `C:\ZoryaScratch\SamplePhotos` — **copy**, never move, and never use client photos.
+4. [ ] Launch **Adobe Lightroom Classic** while holding **Alt** (to open the *Select Catalog* dialog) -> click **Create a New Catalog...** -> save as:
    `C:\ZoryaScratch\Catalog\ZoryaTest.lrcat`
-4. Confirm the Lightroom Classic title bar reads **`ZoryaTest`**.
-5. Click **Import...**, select `C:\ZoryaScratch\SamplePhotos` using **Add** (or **Copy** into `C:\ZoryaScratch\SamplePhotos`), and import the test frames.
+5. [ ] Confirm the Lightroom Classic title bar reads **`ZoryaTest`** (never a real/production catalog).
+6. [ ] Click **Import...**, select `C:\ZoryaScratch\SamplePhotos` using **Add** (or **Copy** into `C:\ZoryaScratch\SamplePhotos`), and import the test frames.
 
 ---
 
@@ -35,17 +38,24 @@
 
 ---
 
-## Phase 3 — Verify Default Read-Only Mode & Default Allowed-Catalog Lock
+## Phase 3 — Verify Default Read-Only Mode, All Gates OFF & Allowed-Catalog Lock
 
-1. Start the server with **no** flags and **no** environment overrides:
+1. Clear all write and opt-in overrides, then start the server with **no** flags:
    ```powershell
+   Remove-Item Env:ZORYA_AI_ENABLED -ErrorAction SilentlyContinue
+   Remove-Item Env:ZORYA_ALLOW_PAID_AI -ErrorAction SilentlyContinue
+   Remove-Item Env:ZORYA_COLAB_DENOISE_ENABLED -ErrorAction SilentlyContinue
+   Remove-Item Env:ZORYA_PATH_B_ENABLED -ErrorAction SilentlyContinue
+   Remove-Item Env:ZORYA_ALLOW_REAL_PHOTOS -ErrorAction SilentlyContinue
+   Remove-Item Env:ZORYA_ALLOW_REAL_CATALOG -ErrorAction SilentlyContinue
    Remove-Item Env:LIGHTROOM_MCP_READ_ONLY -ErrorAction SilentlyContinue
    Remove-Item Env:LIGHTROOM_MCP_ALLOWED_CATALOGS -ErrorAction SilentlyContinue
    node dist/index.js --toolsets all
    ```
-2. Check stderr startup banner:
+2. Check startup state and stderr banner:
    - [ ] Confirm `read-only true (default)` is logged.
    - [ ] Confirm `writes locked until LIGHTROOM_MCP_ALLOWED_CATALOGS is set (default)` is logged.
+   - [ ] Confirm `ZORYA_AI_ENABLED`, `ZORYA_ALLOW_PAID_AI`, `ZORYA_COLAB_DENOISE_ENABLED`, `ZORYA_PATH_B_ENABLED`, `ZORYA_ALLOW_REAL_PHOTOS`, and `ZORYA_ALLOW_REAL_CATALOG` are unset or `false` (and `GEMINI_API_KEY` / `GROQ_API_KEY` are blank).
 3. From your MCP client:
    - [ ] Call `get_catalog_info`, `get_selected_photos`, `list_develop_presets`, and `get_photo_preview` (`size: 512`) -> **PASS** (read tools work).
    - [ ] Attempt any write tool (`create_virtual_copies` or `set_develop_settings`) -> **PASS if REFUSED** with read-only mode message before touching Lightroom.
@@ -68,12 +78,16 @@
 
 ## Phase 5 — Unlock Only `ZoryaTest.lrcat` & Verify Safe Virtual-Copy Recipe Workflow
 
-1. Unlock writes **exclusively** for `C:\ZoryaScratch\Catalog\ZoryaTest.lrcat`:
+1. Unlock writes **exclusively** for `C:\ZoryaScratch\Catalog\ZoryaTest.lrcat` while keeping AI, cost, real-photo, and real-catalog gates `false`:
    ```powershell
+   $env:ZORYA_AI_ENABLED = "false"
+   $env:ZORYA_ALLOW_PAID_AI = "false"
+   $env:ZORYA_ALLOW_REAL_PHOTOS = "false"
+   $env:ZORYA_ALLOW_REAL_CATALOG = "false"
    $env:LIGHTROOM_MCP_READ_ONLY = "false"
    $env:LIGHTROOM_MCP_ALLOWED_CATALOGS = "C:\ZoryaScratch\Catalog\ZoryaTest.lrcat"
    ```
-2. Select 1 portrait test photo in `ZoryaTest.lrcat` and run a Zorya single-photo safe edit pass:
+2. Select 1 synthetic or copied non-client portrait test photo in `ZoryaTest.lrcat` and run a Zorya single-photo safe edit pass:
    - [ ] **Master untouched:** Confirm a new **Virtual Copy** (`Zorya AI v1`) is created and the master photo's Develop History has **zero** AI edits.
    - [ ] **Pre-edit Snapshot:** Open the Virtual Copy in **Develop -> Snapshots** and confirm **`Zorya Before Edit`** exists.
    - [ ] **Preset + Post-Preset Corrections:** Open **Develop -> History** on the Virtual Copy and confirm distinct named steps appear in order:
@@ -100,6 +114,10 @@
 
 ## Phase 7 — Post-Test Teardown
 
-1. Close Lightroom Classic.
-2. Clear `LIGHTROOM_MCP_READ_ONLY` and `LIGHTROOM_MCP_ALLOWED_CATALOGS` from your shell environment so the server returns to default read-only + locked posture.
-3. When reopening Lightroom Classic for real work, hold **Alt** to verify you explicitly choose your desired catalog—never keep `LIGHTROOM_MCP_ALLOWED_CATALOGS` pointed at a real client catalog.
+1. [ ] Close Lightroom Classic.
+2. [ ] Clear `LIGHTROOM_MCP_READ_ONLY`, `LIGHTROOM_MCP_ALLOWED_CATALOGS`, and any `ZORYA_*` overrides from your shell environment so the server returns to default read-only + locked + AI-OFF posture:
+   ```powershell
+   Remove-Item Env:LIGHTROOM_MCP_READ_ONLY, Env:LIGHTROOM_MCP_ALLOWED_CATALOGS -ErrorAction SilentlyContinue
+   Remove-Item Env:ZORYA_AI_ENABLED, Env:ZORYA_ALLOW_PAID_AI, Env:ZORYA_COLAB_DENOISE_ENABLED, Env:ZORYA_PATH_B_ENABLED, Env:ZORYA_ALLOW_REAL_PHOTOS, Env:ZORYA_ALLOW_REAL_CATALOG -ErrorAction SilentlyContinue
+   ```
+3. [ ] When reopening Lightroom Classic for real work, hold **Alt** to verify you explicitly choose your desired catalog—never keep `LIGHTROOM_MCP_ALLOWED_CATALOGS` pointed at a real client catalog.

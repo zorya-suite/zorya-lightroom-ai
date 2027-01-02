@@ -18,3 +18,11 @@ export * from "./dry-run-harness.js";
 // EN-GB: Exports I/O, symlink, traversal, size-cap, and XMP/XXE security guards.
 // AI-CTX: Exposes io-guard constants and SecurityGuardError for tests and downstream callers.
 export * from "./io-guard.js";
+// PT-BR: Exporta o contrato opcional e isolado de Colab para denoise pesado (opt-in desligado por padrão).
+// EN-GB: Exports the isolated optional Colab heavy-denoise contract (opt-in disabled by default).
+// AI-CTX: File-based handoff only; zero secrets, no auto-upload, no catalog writes.
+export * from "./colab-denoise.js";
+// PT-BR: Exporta guardas isolados do Caminho B (plugin Lua e MCP) verificáveis sem Lightroom Classic.
+// EN-GB: Exports isolated Path B (Lua plugin and MCP) guards verifiable without Lightroom Classic.
+// AI-CTX: All opt-in gates default to false/locked; includes static Lua invariant verifier.
+export * from "./path-b-guards.js";

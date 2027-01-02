@@ -20,11 +20,17 @@ concurrency:
 permissions:
   contents: read
 
-# PT-BR: Mantém o gate de IA desligado por padrão no CI (zero segredos, zero chamadas externas).
-# EN-GB: Keep the AI gate OFF by default in CI (zero secrets, zero external AI calls).
-# AI-CTX: Explicit ZORYA_AI_ENABLED=false guarantees deterministic offline test execution.
+# PT-BR: Mantém todos os gates de IA, custo, Colab, Caminho B, fotos/catálogo reais e escrita desligados por padrão no CI.
+# EN-GB: Keep all AI, cost, Colab, Path B, real-photo/catalog, and write gates OFF/read-only by default in CI.
+# AI-CTX: Explicit fail-closed env guarantees deterministic offline synthetic test execution.
 env:
   ZORYA_AI_ENABLED: 'false'
+  ZORYA_ALLOW_PAID_AI: 'false'
+  ZORYA_COLAB_DENOISE_ENABLED: 'false'
+  ZORYA_PATH_B_ENABLED: 'false'
+  ZORYA_ALLOW_REAL_PHOTOS: 'false'
+  ZORYA_ALLOW_REAL_CATALOG: 'false'
+  LIGHTROOM_MCP_READ_ONLY: 'true'
 
 jobs:
   build-and-test:
@@ -61,6 +67,11 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Release packaging check
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: .
+        run: node scripts/package-release.mjs --check
 
       - name: Test
         run: npm run test:coverage -- --ci --reporters=default
