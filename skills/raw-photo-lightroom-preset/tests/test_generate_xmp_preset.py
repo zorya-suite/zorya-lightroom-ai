@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
+import json
+import re
 import tempfile
 import unittest
 import uuid
@@ -197,6 +201,181 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(attrs[f"{{{CRS}}}LuminanceSmoothing"], "15")
         self.assertEqual(attrs[f"{{{CRS}}}Contrast2012"], "12")
         self.assertEqual(attrs[f"{{{CRS}}}SharpenRadius"], "1.0")
+
+    def test_non_finite_numeric_values_are_rejected(self) -> None:
+        for raw_value in ("nan", "inf", "-inf"):
+            with self.assertRaisesRegex(ValueError, "finite number"):
+                GEN.parse_assignments([f"Exposure2012={raw_value}"])
+
+    def test_boolean_curve_coordinates_are_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Invalid point"):
+            GEN.parse_curve([[True, 0], [255, 255]], "ToneCurvePV2012")
+
+    def test_control_chars_and_length_limits_in_settings_are_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "control characters"):
+            GEN.parse_assignments(["Profile=Bad\x00Profile"])
+        with self.assertRaisesRegex(ValueError, "control characters"):
+            GEN.parse_assignments(["CustomTag=Bad\x07Value"], unsafe=True)
+        oversized = "A" * (GEN.MAX_SETTING_VALUE_LENGTH + 1)
+        with self.assertRaisesRegex(ValueError, "at most"):
+            GEN.parse_assignments([f"Profile={oversized}"])
+        with self.assertRaisesRegex(ValueError, "at most"):
+            GEN.parse_assignments([f"CustomTag={oversized}"], unsafe=True)
+
+    def test_metadata_length_limit_is_enforced(self) -> None:
+        oversized = "P" * (GEN.MAX_METADATA_LENGTH + 1)
+        with self.assertRaisesRegex(ValueError, "at most"):
+            GEN.validate_metadata(oversized, "name", allow_unicode=False)
+
+    def test_symlinked_catalog_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            real_catalog = Path(temp) / "styles.json"
+            real_catalog.write_text(
+                (SKILL_DIR / "references" / "styles.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            link = Path(temp) / "styles-link.json"
+            link.symlink_to(real_catalog)
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                GEN.load_catalog(link)
+
+    def test_catalog_paths_and_siblings_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            catalog_dir = Path(temp) / "synthetic.lrcat-data"
+            catalog_dir.mkdir()
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                GEN.atomic_write(catalog_dir / "preset.xmp", self.render(), force=True)
+
+            sibling_dir = Path(temp) / "with-catalog"
+            sibling_dir.mkdir()
+            (sibling_dir / "fake.lrcat").write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                GEN.atomic_write(sibling_dir / "preset.xmp", self.render(), force=True)
+
+    def test_null_byte_in_output_path_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "control characters"):
+            GEN.validate_output_path(Path("bad\x00preset.xmp"), force=False)
+
+    def test_symlinked_parent_with_photo_sidecar_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            real_dir = Path(temp) / "real"
+            real_dir.mkdir()
+            (real_dir / "SYNTH_0001.DNG").write_bytes(b"synthetic raw")
+            linked_dir = Path(temp) / "linked"
+            linked_dir.symlink_to(real_dir)
+            with self.assertRaisesRegex(ValueError, "sidecar"):
+                GEN.atomic_write(linked_dir / "SYNTH_0001.xmp", self.render(), force=True)
+
+
+class DocumentationAccessibilityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.catalog = GEN.load_catalog()
+
+    def test_skill_markdown_structure_and_frontmatter(self) -> None:
+        content = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("---\n"), "SKILL.md must start with YAML frontmatter")
+        parts = content.split("---\n", 2)
+        self.assertEqual(len(parts), 3, "SKILL.md frontmatter must be closed")
+        self.assertRegex(parts[1], r"(?m)^name:\s+\S+")
+        self.assertRegex(parts[1], r"(?m)^description:\s+\S+")
+
+        lines = parts[2].splitlines()
+        in_fence = False
+        heading_levels: list[int] = []
+        for line in lines:
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            match = re.match(r"^(#{1,6})\s*(.*)$", line)
+            if match:
+                title = match.group(2).strip()
+                self.assertTrue(title, f"Empty heading found in SKILL.md: {line!r}")
+                heading_levels.append(len(match.group(1)))
+
+        self.assertFalse(in_fence, "SKILL.md has an unclosed code fence")
+        self.assertEqual(heading_levels[0], 1, "SKILL.md must start with an H1 heading")
+        for previous, current in zip(heading_levels, heading_levels[1:]):
+            self.assertLessEqual(
+                current - previous,
+                1,
+                f"Heading level jumped from H{previous} to H{current} in SKILL.md",
+            )
+
+    def test_skill_markdown_references_exist(self) -> None:
+        content = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        refs = set(re.findall(r"`((?:references|scripts)/[A-Za-z0-9._-]+)`", content))
+        self.assertTrue(refs, "SKILL.md should reference its bundled files")
+        for rel_path in sorted(refs):
+            target = SKILL_DIR / rel_path
+            self.assertTrue(target.is_file(), f"Missing referenced file: {rel_path}")
+
+    def test_all_skill_docs_are_utf8_clean_and_well_structured(self) -> None:
+        doc_paths = [SKILL_DIR / "SKILL.md", *sorted((SKILL_DIR / "references").glob("*.md"))]
+        for doc_path in doc_paths:
+            text = doc_path.read_text(encoding="utf-8")
+            self.assertTrue(text.strip(), f"{doc_path.name} must not be empty")
+            for char in text:
+                if char in ("\n", "\r"):
+                    continue
+                self.assertGreaterEqual(ord(char), 0x20, f"Control character in {doc_path.name}")
+                self.assertNotEqual(ord(char), 0x7F, f"DEL character in {doc_path.name}")
+            in_fence = False
+            has_h1 = False
+            for line in text.splitlines():
+                if line.strip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if not in_fence and re.match(r"^#\s+\S+", line):
+                    has_h1 = True
+            self.assertFalse(in_fence, f"Unclosed code fence in {doc_path.name}")
+            self.assertTrue(has_h1, f"{doc_path.name} must include an H1 heading")
+
+    def test_styles_catalog_provides_accessible_labels_and_intents(self) -> None:
+        for collection_name in ("styles", "modifiers"):
+            for item_id, item in self.catalog.get(collection_name, {}).items():
+                self.assertTrue(
+                    isinstance(item.get("display_name"), str) and item["display_name"].strip(),
+                    f"{collection_name}.{item_id} missing display_name",
+                )
+                self.assertTrue(
+                    isinstance(item.get("intent"), str) and item["intent"].strip(),
+                    f"{collection_name}.{item_id} missing intent",
+                )
+
+    def test_xmp_alt_metadata_declares_xml_lang(self) -> None:
+        xmp = GEN.render_xmp(self.catalog, "neutral-natural", "Accessible Name", "Accessible Group")
+        root = ET.fromstring(xmp)
+        xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
+        for tag in ("Name", "ShortName", "SortName", "Group"):
+            li = root.find(f".//{{{CRS}}}{tag}/{{{RDF}}}Alt/{{{RDF}}}li")
+            self.assertIsNotNone(li, f"Missing rdf:Alt/rdf:li for {tag}")
+            assert li is not None
+            self.assertEqual(li.get(xml_lang), "x-default")
+
+    def test_cli_discovery_and_dry_run_commands_are_accessible(self) -> None:
+        for args, expected in (
+            (["--list-styles"], "neutral-natural"),
+            (["--list-modifiers"], "low-light-noise-controlled"),
+            (["--schema-info"], "process_version"),
+            (
+                ["--style", "neutral-natural", "--name", "Synthetic Preset", "--dry-run"],
+                "Synthetic Preset",
+            ),
+        ):
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = GEN.main(args)
+            self.assertEqual(code, 0, f"CLI failed for {args}: {stderr.getvalue()}")
+            self.assertIn(expected, stdout.getvalue())
+            if args == ["--schema-info"]:
+                parsed = json.loads(stdout.getvalue())
+                self.assertIsInstance(parsed, dict)
+            if "--dry-run" in args:
+                ET.fromstring(stdout.getvalue())
 
 
 if __name__ == "__main__":
