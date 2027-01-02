@@ -17,6 +17,7 @@ on:
       - 'selene.toml'
       - 'lightroom.yml'
       - '.mise.toml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,6 +25,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  ZORYA_AI_ENABLED: 'false'
 
 jobs:
   selene:

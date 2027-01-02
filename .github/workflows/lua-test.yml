@@ -13,6 +13,7 @@ on:
       - 'plugin/**'
       - '.busted'
       - '.github/workflows/lua-test.yml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +21,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  ZORYA_AI_ENABLED: 'false'
 
 jobs:
   busted:
