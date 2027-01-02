@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isLocalOrPrivateHost } from "../plugin-socket.js";
+import { MAX_MANIFEST_JSON_BYTES, readTextFileSafe } from "./io-guard.js";
 import {
   assertPathOutsideRepo,
   MAX_CLOUD_PREVIEW_EDGE,
@@ -35,8 +36,14 @@ export interface PerBatchCloudAuthorization {
 // AI-CTX: Explicit opt-in gate; prevents any local or cloud model call unless set to true/1.
 export const AI_GATE_ENV = "ZORYA_AI_ENABLED";
 
+// PT-BR: Variável de ambiente que autoriza provedores em nuvem/pagos (desligado por padrão, custo zero).
+// EN-GB: Environment variable authorising cloud/paid AI providers (disabled by default, zero cost).
+// AI-CTX: Separate opt-in gate so enabling local Ollama never authorizes paid API keys or cloud billing.
+export const AI_PAID_COST_ENV = "ZORYA_ALLOW_PAID_AI";
+
 export interface RouterConfig {
   aiEnabled: boolean;
+  allowPaidCloud?: boolean;
   ollamaHost: string;
   ollamaVisionModel: string;
   ollamaTextModel: string;
@@ -119,19 +126,39 @@ export class AiGateDisabledError extends Error {
   }
 }
 
-// PT-BR: Interpreta o portão de IA com padrão estrito false (desligado).
-// EN-GB: Parses the AI gate with a strict false (disabled) default.
-// AI-CTX: Only explicit "true"/"1" (or file aiEnabled===true when env unset) enables AI routing.
-export function parseAiGate(raw?: string, fileValue?: unknown): boolean {
-  const trimmed = raw?.trim().toLowerCase() ?? "";
-  if (trimmed === "") {
-    return fileValue === true;
+// PT-BR: Erro lançado quando chave de API ou provedor pago/em nuvem é usado sem autorização explícita de custo.
+// EN-GB: Error thrown when an API key or paid/cloud provider is used without explicit cost authorisation.
+// AI-CTX: Fail-closed guard preventing accidental billing or unauthorized API key usage.
+export class AiCostNotAuthorizedError extends Error {
+  readonly code = "AI_COST_NOT_AUTHORIZED";
+  constructor(message: string) {
+    super(message);
+    this.name = "AiCostNotAuthorizedError";
   }
+}
+
+function parseStrictBooleanEnv(raw: string | undefined, envName: string): boolean {
+  const trimmed = raw?.trim().toLowerCase() ?? "";
+  if (trimmed === "") return false;
   if (trimmed === "true" || trimmed === "1") return true;
   if (trimmed === "false" || trimmed === "0") return false;
   throw new Error(
-    `${AI_GATE_ENV} has invalid value "${raw ?? ""}". Accepted values: true, 1, false, 0; unset or empty means false (AI gate disabled).`,
+    `${envName} has invalid value "${raw ?? ""}". Accepted values: true, 1, false, 0; unset or empty means false (disabled).`,
   );
+}
+
+// PT-BR: Interpreta o portão de IA com padrão estrito false (desligado); arquivo router.json não pode ligá-lo sozinho.
+// EN-GB: Parses the AI gate with a strict false (disabled) default; router.json cannot silently enable it.
+// AI-CTX: Only explicit env ZORYA_AI_ENABLED=true/1 enables AI routing; fileValue is intentionally ignored as an activator.
+export function parseAiGate(raw?: string, _fileValue?: unknown): boolean {
+  return parseStrictBooleanEnv(raw, AI_GATE_ENV);
+}
+
+// PT-BR: Interpreta autorização explícita para provedores pagos/em nuvem (padrão estrito false).
+// EN-GB: Parses explicit authorisation for paid/cloud providers (strict false default).
+// AI-CTX: Prevents accidental cloud costs or API key usage unless ZORYA_ALLOW_PAID_AI=true/1 is set.
+export function parsePaidAiGate(raw?: string): boolean {
+  return parseStrictBooleanEnv(raw, AI_PAID_COST_ENV);
 }
 
 export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterConfig {
@@ -141,13 +168,15 @@ export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterCo
     : path.join(resolveZoryaConfigDir(env), "router.json");
 
   if (fs.existsSync(externalConfigPath)) {
-    const parsed: unknown = JSON.parse(fs.readFileSync(externalConfigPath, "utf8"));
+    const rawConfig = readTextFileSafe(externalConfigPath, MAX_MANIFEST_JSON_BYTES, "router.json");
+    const parsed: unknown = JSON.parse(rawConfig);
     if (parsed && typeof parsed === "object") {
       fileConfig = parsed as Record<string, unknown>;
     }
   }
 
   const aiEnabled = parseAiGate(env[AI_GATE_ENV], fileConfig.aiEnabled);
+  const allowPaidCloud = parsePaidAiGate(env[AI_PAID_COST_ENV]);
   const ollamaHost = String(env.OLLAMA_HOST ?? fileConfig.ollamaHost ?? "http://127.0.0.1:11434").trim();
   let parsedUrl: URL;
   try {
@@ -161,11 +190,20 @@ export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterCo
     );
   }
 
-  const geminiApiKey = (env.GEMINI_API_KEY ?? (typeof fileConfig.geminiApiKey === "string" ? fileConfig.geminiApiKey : undefined))?.trim() || undefined;
-  const groqApiKey = (env.GROQ_API_KEY ?? (typeof fileConfig.groqApiKey === "string" ? fileConfig.groqApiKey : undefined))?.trim() || undefined;
+  // PT-BR: Chaves de nuvem só são carregadas quando o gate de IA E a autorização de custo estão ambos ativos.
+  // EN-GB: Cloud API keys are only loaded when both the AI gate AND paid/cloud cost authorisation are enabled.
+  // AI-CTX: Keeps credentials unused in memory when running offline, local-only, or with default safe posture.
+  const canLoadCloudKeys = aiEnabled && allowPaidCloud;
+  const geminiApiKey = canLoadCloudKeys
+    ? (env.GEMINI_API_KEY ?? (typeof fileConfig.geminiApiKey === "string" ? fileConfig.geminiApiKey : undefined))?.trim() || undefined
+    : undefined;
+  const groqApiKey = canLoadCloudKeys
+    ? (env.GROQ_API_KEY ?? (typeof fileConfig.groqApiKey === "string" ? fileConfig.groqApiKey : undefined))?.trim() || undefined
+    : undefined;
 
   return {
     aiEnabled,
+    allowPaidCloud,
     ollamaHost: ollamaHost.replace(/\/+$/, ""),
     ollamaVisionModel: String(env.ZORYA_OLLAMA_VISION_MODEL ?? fileConfig.ollamaVisionModel ?? "qwen2.5vl:7b"),
     ollamaTextModel: String(env.ZORYA_OLLAMA_TEXT_MODEL ?? fileConfig.ollamaTextModel ?? "llama3.2:3b"),
@@ -297,18 +335,35 @@ export class ModelRouter {
     return this.config.aiEnabled === true;
   }
 
+  // PT-BR: Indica se chamadas em nuvem/pagas foram explicitamente autorizadas nesta instância.
+  // EN-GB: Reports whether cloud/paid provider calls were explicitly authorised on this instance.
+  // AI-CTX: Defaults to false so no cost or external API key usage can happen by accident.
+  isPaidCloudAllowed(): boolean {
+    return this.config.allowPaidCloud === true;
+  }
+
   getAuditLog(): readonly ModelAuditEntry[] {
     return [...this.auditLog];
   }
 
   selectRoute(req: RouteRequest): { provider: "ollama" | "gemini" | "groq"; model: string; local: boolean } {
+    // PT-BR: Bloqueia também a seleção de rota quando o portão de IA está desligado.
+    // EN-GB: Also blocks route selection when the AI gate is disabled.
+    // AI-CTX: Prevents callers from bypassing the gate via direct selectRoute() calls.
+    if (!this.isAiEnabled()) {
+      throw new AiGateDisabledError(
+        `AI model routing is disabled by default. Set ${AI_GATE_ENV}=true explicitly to enable local/cloud AI calls.`,
+      );
+    }
+
     if (req.mustStayLocal || req.task === "high_volume_local" || req.task === "private_laptop_only") {
       const model = req.preview ? this.config.ollamaVisionModel : this.config.ollamaTextModel;
       return { provider: "ollama", model, local: true };
     }
 
     const hasValidCloudConsent = Boolean(
-      req.batchAuthorization
+      this.isPaidCloudAllowed()
+      && req.batchAuthorization
       && req.batchAuthorization.authorized === true
       && req.batchAuthorization.downscaled_preview_only === true
       && req.batchAuthorization.batch_id === req.batchId
@@ -316,22 +371,27 @@ export class ModelRouter {
     );
 
     if (req.task === "second_opinion" || req.preferSecondOpinion) {
+      if (!this.isPaidCloudAllowed()) {
+        throw new AiCostNotAuthorizedError(
+          `Cloud/paid provider "gemini" blocked: set ${AI_PAID_COST_ENV}=true explicitly to authorize API key usage and potential cost.`,
+        );
+      }
       verifyBatchCloudConsent(req.batchAuthorization, req.batchId, "gemini");
-      if (!this.config.geminiApiKey) {
+      if (!this.config.geminiApiKey?.trim()) {
         throw new Error("GEMINI_API_KEY is not configured in environment or external router.json.");
       }
       return { provider: "gemini", model: this.config.geminiModel, local: false };
     }
 
     if (req.task === "vision_analysis") {
-      if (hasValidCloudConsent && this.config.geminiApiKey) {
+      if (hasValidCloudConsent && this.config.geminiApiKey?.trim()) {
         return { provider: "gemini", model: this.config.geminiModel, local: false };
       }
       return { provider: "ollama", model: this.config.ollamaVisionModel, local: true };
     }
 
     if (req.task === "classification" || req.task === "summarization" || req.task === "plain_explanation") {
-      if (hasValidCloudConsent && this.config.groqApiKey) {
+      if (hasValidCloudConsent && this.config.groqApiKey?.trim()) {
         return { provider: "groq", model: this.config.groqModel, local: false };
       }
       return { provider: "ollama", model: this.config.ollamaTextModel, local: true };
@@ -355,6 +415,11 @@ export class ModelRouter {
     const sanitizedPrompt = redactSensitiveText(req.prompt);
 
     if (!target.local) {
+      if (!this.isPaidCloudAllowed()) {
+        throw new AiCostNotAuthorizedError(
+          `Cloud/paid provider "${target.provider}" blocked: set ${AI_PAID_COST_ENV}=true explicitly to authorize API key usage and potential cost.`,
+        );
+      }
       verifyBatchCloudConsent(req.batchAuthorization, req.batchId, target.provider);
       if (req.preview) {
         verifyDownscaledPreview(req.preview, this.config.maxCloudPreviewEdge);
@@ -367,11 +432,19 @@ export class ModelRouter {
     let endpoint = this.config.ollamaHost;
     const headers: Record<string, string> = {};
     if (target.provider === "gemini") {
+      const apiKey = this.config.geminiApiKey?.trim();
+      if (!apiKey) {
+        throw new AiCostNotAuthorizedError("Cloud provider \"gemini\" blocked: missing GEMINI_API_KEY.");
+      }
       endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(target.model)}:generateContent`;
-      headers["x-goog-api-key"] = this.config.geminiApiKey ?? "";
+      headers["x-goog-api-key"] = apiKey;
     } else if (target.provider === "groq") {
+      const apiKey = this.config.groqApiKey?.trim();
+      if (!apiKey) {
+        throw new AiCostNotAuthorizedError("Cloud provider \"groq\" blocked: missing GROQ_API_KEY.");
+      }
       endpoint = "https://api.groq.com/openai/v1/chat/completions";
-      headers.Authorization = `Bearer ${this.config.groqApiKey ?? ""}`;
+      headers.Authorization = `Bearer ${apiKey}`;
     }
 
     const result = await this.transport({

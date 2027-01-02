@@ -146,6 +146,7 @@ OPTIONS
 
 SAFETY DEFAULTS
   ZORYA_AI_ENABLED=false       AI gate OFF by default (zero network calls, zero API keys required)
+  ZORYA_ALLOW_PAID_AI=false    Paid/cloud AI providers OFF by default (blocks API keys and cloud billing)
   ZORYA_READ_ONLY=true         Read-only ON by default (refuses writing files until explicitly set to false)
   Single-photo only            Rejects batch/auto flags, globs, directories, and copied baselines
 `;

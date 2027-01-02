@@ -20,6 +20,8 @@ import {
 } from "./io-guard.js";
 import {
   AI_GATE_ENV,
+  AI_PAID_COST_ENV,
+  AiCostNotAuthorizedError,
   AiGateDisabledError,
   CloudAuthorizationError,
   loadRouterConfig,
@@ -767,12 +769,28 @@ export async function runSyntheticDryRunHarness(
       };
     });
 
-    // 5. AI Gate OFF & missing API key fail-closed checks
+    // 5. AI Gate OFF, unauthorized cost/key & missing API key fail-closed checks
     await recordAsyncCheck(checks, "ai_gate_off_and_missing_key_fail_closed", "ai_gate", async () => {
       const fakeConfigDir = path.join(workspaceDir, "zorya-config");
-      const envOff: NodeJS.ProcessEnv = { ZORYA_CONFIG_DIR: fakeConfigDir };
+      fs.mkdirSync(fakeConfigDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(fakeConfigDir, "router.json"),
+        JSON.stringify({
+          aiEnabled: true,
+          geminiApiKey: "synthetic-unauthorized-gemini-key",
+          groqApiKey: "synthetic-unauthorized-groq-key",
+        }),
+        "utf8",
+      );
+      const envOff: NodeJS.ProcessEnv = {
+        ZORYA_CONFIG_DIR: fakeConfigDir,
+        GEMINI_API_KEY: "synthetic-env-gemini-key",
+        GROQ_API_KEY: "synthetic-env-groq-key",
+      };
       const cfgOff = loadRouterConfig(envOff);
-      expectCondition(cfgOff.aiEnabled === false, `Expected ${AI_GATE_ENV} default false.`);
+      expectCondition(cfgOff.aiEnabled === false, `Expected ${AI_GATE_ENV} default false even with router.json aiEnabled=true.`);
+      expectCondition(cfgOff.allowPaidCloud === false, `Expected ${AI_PAID_COST_ENV} default false.`);
+      expectCondition(cfgOff.geminiApiKey === undefined && cfgOff.groqApiKey === undefined, "Expected cloud API keys stripped when AI gate is OFF.");
 
       const spyTransport = async () => {
         networkCallsAttempted++;
@@ -792,6 +810,18 @@ export async function runSyntheticDryRunHarness(
       }
       expectCondition(gateBlocked, "AI gate OFF did not throw AiGateDisabledError.");
 
+      let selectRouteBlocked = false;
+      try {
+        routerOff.selectRoute({
+          task: "high_volume_local",
+          batchId: "dry-run-batch-1",
+          prompt: "Synthetic test prompt",
+        });
+      } catch (err) {
+        selectRouteBlocked = err instanceof AiGateDisabledError;
+      }
+      expectCondition(selectRouteBlocked, "selectRoute() did not throw AiGateDisabledError when AI gate is OFF.");
+
       // Path A --use-ai also fails closed with default env
       const pathAAiRes = await runRoundtripCli(
         ["node", "roundtrip-bin.js", "--photo", jpegPath, "--use-ai"],
@@ -799,10 +829,42 @@ export async function runSyntheticDryRunHarness(
       );
       expectCondition(!pathAAiRes.ok && pathAAiRes.stderr.includes(AI_GATE_ENV), "Path A --use-ai did not fail closed.");
 
-      // AI gate ON + missing GEMINI_API_KEY fails closed on cloud second_opinion
-      const cfgOnNoKey = loadRouterConfig({
+      // AI gate ON without ZORYA_ALLOW_PAID_AI=true ignores keys and blocks paid/cloud calls
+      const cfgOnNoCost = loadRouterConfig({
         ZORYA_CONFIG_DIR: fakeConfigDir,
         [AI_GATE_ENV]: "true",
+        GEMINI_API_KEY: "synthetic-env-gemini-key",
+        GROQ_API_KEY: "synthetic-env-groq-key",
+      });
+      expectCondition(cfgOnNoCost.allowPaidCloud === false, `Expected ${AI_PAID_COST_ENV} default false when AI gate is ON.`);
+      expectCondition(cfgOnNoCost.geminiApiKey === undefined && cfgOnNoCost.groqApiKey === undefined, "Expected cloud API keys stripped when paid AI is disabled.");
+      const routerOnNoCost = new ModelRouter(cfgOnNoCost, spyTransport);
+
+      let costBlocked = false;
+      try {
+        await routerOnNoCost.dispatch({
+          task: "second_opinion",
+          batchId: "dry-run-batch-cost",
+          prompt: "Synthetic cloud test without paid authorization",
+          batchAuthorization: {
+            authorized: true,
+            batch_id: "dry-run-batch-cost",
+            authorized_by: "synthetic-harness",
+            downscaled_preview_only: true,
+            granted_at: "2026-12-21T00:00:00.000Z",
+          },
+        });
+      } catch (err) {
+        costBlocked = err instanceof AiCostNotAuthorizedError;
+      }
+      expectCondition(costBlocked, `Paid/cloud dispatch without ${AI_PAID_COST_ENV}=true did not throw AiCostNotAuthorizedError.`);
+
+      // AI gate ON + ZORYA_ALLOW_PAID_AI=true + missing GEMINI_API_KEY fails closed on cloud second_opinion
+      const emptyConfigDir = path.join(workspaceDir, "zorya-config-empty");
+      const cfgOnNoKey = loadRouterConfig({
+        ZORYA_CONFIG_DIR: emptyConfigDir,
+        [AI_GATE_ENV]: "true",
+        [AI_PAID_COST_ENV]: "true",
       });
       const routerNoKey = new ModelRouter(cfgOnNoKey, spyTransport);
 
@@ -839,9 +901,11 @@ export async function runSyntheticDryRunHarness(
       expectCondition(networkCallsAttempted === 0, "Expected zero network/transport calls.");
 
       return {
-        summary: "AI gate OFF by default, Path A --use-ai refusal, missing cloud consent, and missing GEMINI_API_KEY all failed closed with 0 transport calls.",
+        summary: "AI gate OFF by default (even with router.json), selectRoute gating, unauthorized key stripping, paid-cost blocking, Path A --use-ai refusal, missing cloud consent, and missing GEMINI_API_KEY all failed closed with 0 transport calls.",
         planned_actions: [
-          "block_dispatch_when_ai_gate_off",
+          "block_dispatch_and_select_route_when_ai_gate_off",
+          "ignore_router_json_ai_enabled_and_strip_cloud_keys",
+          "block_paid_cloud_without_cost_authorization",
           "block_path_a_use_ai_when_gate_off",
           "block_cloud_without_batch_consent",
           "block_cloud_when_api_key_missing",
