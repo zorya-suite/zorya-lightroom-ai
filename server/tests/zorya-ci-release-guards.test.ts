@@ -10,7 +10,7 @@ const repoRoot = path.resolve(process.cwd(), '..');
 const workflowsDir = path.join(repoRoot, '.github', 'workflows');
 
 function readRepoFile(...rel: string[]): string {
-  return fs.readFileSync(path.join(repoRoot, ...rel), 'utf8');
+  return fs.readFileSync(path.join(repoRoot, ...rel), 'utf8').replaceAll('\r\n', '\n');
 }
 
 describe('CI, auto-merge, release, and version maintenance guards (issue #16)', () => {
@@ -68,7 +68,7 @@ describe('CI, auto-merge, release, and version maintenance guards (issue #16)', 
     expect(files.length).toBeGreaterThan(0);
 
     for (const file of files) {
-      const content = fs.readFileSync(path.join(workflowsDir, file), 'utf8');
+      const content = readRepoFile('.github', 'workflows', file);
       expect(content).toContain('workflow_dispatch:');
       expect(content).toMatch(/^permissions:\n\s+contents:\s+read/m);
       expect(content).toContain("ZORYA_AI_ENABLED: 'false'");
