@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -24,6 +25,11 @@ ET.register_namespace("rdf", RDF_NS)
 ET.register_namespace("crs", CRS_NS)
 
 STYLE_CATALOG_PATH = Path(__file__).resolve().parent.parent / "references" / "styles.json"
+MAX_CATALOG_BYTES = 512 * 1024
+MAX_XMP_BYTES = 512 * 1024
+MAX_METADATA_LENGTH = 256
+MAX_SETTING_VALUE_LENGTH = 256
+CATALOG_SUFFIX_RE = re.compile(r"\.lrcat(?:-[a-z0-9]+)?$", re.IGNORECASE)
 IMAGE_EXTENSIONS = {
     ".nef", ".nrw", ".dng", ".cr2", ".cr3", ".crw", ".arw", ".sr2", ".srf",
     ".raf", ".rw2", ".rwl", ".orf", ".pef", ".srw", ".raw", ".mrw", ".3fr",
@@ -108,13 +114,19 @@ def attr_name(name: str) -> str:
     return name
 
 
+def reject_control_chars(value: str, field: str) -> None:
+    for char in value:
+        if ord(char) < 0x20 or ord(char) == 0x7F:
+            raise ValueError(f"{field} must not contain control characters: {value!r}")
+
+
 def validate_metadata(value: str, field: str, allow_unicode: bool) -> str:
     value = value.strip()
     if not value:
         raise ValueError(f"{field} must not be empty")
-    for char in value:
-        if ord(char) < 0x20 or ord(char) == 0x7F:
-            raise ValueError(f"{field} must not contain control characters: {value!r}")
+    if len(value) > MAX_METADATA_LENGTH:
+        raise ValueError(f"{field} must be at most {MAX_METADATA_LENGTH} characters")
+    reject_control_chars(value, field)
     if not allow_unicode:
         try:
             value.encode("ascii")
@@ -148,12 +160,12 @@ def parse_curve(value: Any, key: str) -> list[str]:
     points: list[tuple[int, int]] = []
     for item in items:
         if isinstance(item, str):
-            pieces = [part.strip() for part in item.split(",")]
+            pieces: list[Any] = [part.strip() for part in item.split(",")]
         elif isinstance(item, list) and len(item) == 2:
             pieces = item
         else:
             raise ValueError(f"Invalid point in {key}: {item!r}")
-        if len(pieces) != 2:
+        if len(pieces) != 2 or any(isinstance(piece, bool) for piece in pieces):
             raise ValueError(f"Invalid point in {key}: {item!r}")
         try:
             x = int(pieces[0])
@@ -182,7 +194,11 @@ def validate_setting(key: str, value: Any) -> str | list[str]:
     if kind == "string":
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{key} expects a non-empty string")
-        return value.strip()
+        cleaned = value.strip()
+        if len(cleaned) > MAX_SETTING_VALUE_LENGTH:
+            raise ValueError(f"{key} must be at most {MAX_SETTING_VALUE_LENGTH} characters")
+        reject_control_chars(cleaned, key)
+        return cleaned
     if kind == "bool":
         return "True" if parse_bool(value, key) else "False"
     if kind == "enum":
@@ -198,6 +214,8 @@ def validate_setting(key: str, value: Any) -> str | list[str]:
         numeric = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{key} expects a number") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{key} expects a finite number")
     if kind == "int" and not numeric.is_integer():
         raise ValueError(f"{key} expects an integer")
     if not spec["min"] <= numeric <= spec["max"]:
@@ -210,11 +228,24 @@ def validate_setting(key: str, value: Any) -> str | list[str]:
 
 
 def load_catalog(path: Path = STYLE_CATALOG_PATH) -> dict[str, Any]:
+    if path.is_symlink():
+        raise ValueError("refusing to load a symbolic-link style catalog")
+    if path.stat().st_size > MAX_CATALOG_BYTES:
+        raise ValueError(f"styles.json exceeds {MAX_CATALOG_BYTES} bytes")
     data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("styles.json root must be an object")
     if data.get("schema_version") != 2:
         raise ValueError("styles.json must use schema_version 2")
     if not isinstance(data.get("base_attrs"), dict):
         raise ValueError("styles.json base_attrs must be an object")
+    for key, value in data["base_attrs"].items():
+        attr_name(key)
+        if not isinstance(value, str):
+            raise ValueError(f"base_attrs.{key} must be a string")
+        reject_control_chars(value, f"base_attrs.{key}")
+    if "tested_target" in data and not isinstance(data["tested_target"], dict):
+        raise ValueError("styles.json tested_target must be an object")
     if not isinstance(data.get("styles"), dict) or not data["styles"]:
         raise ValueError("styles.json must define at least one style")
     if not isinstance(data.get("modifiers", {}), dict):
@@ -226,6 +257,12 @@ def load_catalog(path: Path = STYLE_CATALOG_PATH) -> dict[str, Any]:
                 raise ValueError(f"Invalid {collection_name} id: {item_id}")
             if not isinstance(item, dict) or not isinstance(item.get("settings"), dict):
                 raise ValueError(f"{collection_name}.{item_id}.settings must be an object")
+            for doc_field in ("display_name", "intent"):
+                if doc_field in item:
+                    doc_value = item[doc_field]
+                    if not isinstance(doc_value, str) or not doc_value.strip():
+                        raise ValueError(f"{collection_name}.{item_id}.{doc_field} must be a non-empty string")
+                    reject_control_chars(doc_value, f"{collection_name}.{item_id}.{doc_field}")
             for key, value in item["settings"].items():
                 attr_name(key)
                 validate_setting(key, value)
@@ -247,6 +284,9 @@ def parse_assignments(values: list[str], unsafe: bool = False) -> dict[str, Any]
         if unsafe:
             if key in FIELD_SPECS:
                 raise ValueError(f"{key} is known; use --set so it is validated")
+            if len(value) > MAX_SETTING_VALUE_LENGTH:
+                raise ValueError(f"{key} must be at most {MAX_SETTING_VALUE_LENGTH} characters")
+            reject_control_chars(value, key)
             parsed[key] = value
         else:
             parsed[key] = validate_setting(key, value)
@@ -314,6 +354,7 @@ def render_xmp(
     description = ET.SubElement(rdf, qname(RDF_NS, "Description"))
     description.set(qname(RDF_NS, "about"), "")
     for key, value in attrs.items():
+        reject_control_chars(value, key)
         description.set(qname(CRS_NS, attr_name(key)), value)
     for key, points in curves.items():
         render_curve(description, key, points)
@@ -323,14 +364,19 @@ def render_xmp(
     render_alt(description, "SortName", f"{style} {name}")
     render_alt(description, "Group", group)
     ET.indent(root, space=" ")
-    return ET.tostring(root, encoding="unicode", short_empty_elements=True) + "\n"
+    xmp = ET.tostring(root, encoding="unicode", short_empty_elements=True) + "\n"
+    if len(xmp.encode("utf-8")) > MAX_XMP_BYTES:
+        raise ValueError(f"Generated XMP exceeds {MAX_XMP_BYTES} bytes")
+    return xmp
 
 
 def looks_like_photo_sidecar(path: Path) -> Path | None:
-    if not path.parent.exists():
+    parent = path.parent
+    if not parent.exists():
         return None
+    resolved_parent = parent.resolve()
     target_stem = path.stem.casefold()
-    for sibling in path.parent.iterdir():
+    for sibling in resolved_parent.iterdir():
         if sibling.suffix.casefold() not in IMAGE_EXTENSIONS:
             continue
         if target_stem in {sibling.stem.casefold(), sibling.name.casefold()}:
@@ -338,13 +384,31 @@ def looks_like_photo_sidecar(path: Path) -> Path | None:
     return None
 
 
+def looks_like_catalog_path(path: Path) -> bool:
+    for part in path.parts:
+        if CATALOG_SUFFIX_RE.search(part):
+            return True
+    if path.parent.exists():
+        resolved_parent = path.parent.resolve()
+        for part in resolved_parent.parts:
+            if CATALOG_SUFFIX_RE.search(part):
+                return True
+        for sibling in resolved_parent.iterdir():
+            if sibling.suffix.casefold() == ".lrcat":
+                return True
+    return False
+
+
 def validate_output_path(path: Path, force: bool) -> None:
+    reject_control_chars(str(path), "output")
     if path.suffix.lower() != ".xmp":
         raise ValueError("output must use the .xmp extension")
     if path.is_symlink():
         raise ValueError("refusing to overwrite a symbolic-link output")
     if path.exists() and path.is_dir():
         raise ValueError("output path is a directory")
+    if looks_like_catalog_path(path):
+        raise ValueError("refusing to write inside a Lightroom catalog path")
     sidecar_for = looks_like_photo_sidecar(path)
     if sidecar_for is not None:
         raise ValueError(f"refusing photo sidecar path; matching image exists: {sidecar_for.name}")
@@ -424,7 +488,11 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(sorted(catalog.get("modifiers", {}))))
         return 0
     if args.schema_info:
-        print(json.dumps(catalog["tested_target"], ensure_ascii=False, indent=2))
+        target = catalog.get("tested_target")
+        if not isinstance(target, dict):
+            print("error: style catalog is missing tested_target", file=sys.stderr)
+            return 2
+        print(json.dumps(target, ensure_ascii=False, indent=2))
         return 0
     if not args.style or not args.name:
         parser.error("--style and --name are required for generation")
