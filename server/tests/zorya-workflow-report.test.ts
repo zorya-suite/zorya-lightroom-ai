@@ -2,6 +2,8 @@ import { describe, it, expect } from '@jest/globals';
 import {
   generateBatchReportJson,
   generateBatchReportMarkdown,
+  groupPhotosByScene,
+  runPathABatchSceneReport,
   runSceneConsistentBatch,
 } from '../src/zorya/batch-report.js';
 import { ModelRouter, type RouterConfig } from '../src/zorya/model-router.js';
@@ -283,5 +285,108 @@ describe('style profile floor, safe virtual-copy workflow, and batch report outp
       expect(output).not.toContain('AIzaSySecretKey');
       expect(output).not.toContain('gsk_SecretGroqKey');
     }
+  });
+
+  it('structures Path A scene-grouped batch in pure dry-run with AI/cost gates off and emits consolidated report', async () => {
+    const presets = loadBundledOpenSourcePresets();
+    const profile = loadDefaultStyleProfile();
+
+    const syntheticPhotos = [
+      {
+        photo_id: 'syn-p1',
+        shoot_type: 'portrait' as const,
+        scene_label: 'Studio Window',
+        stats: { width: 1024, height: 683, mean_luminance: 98, shadow_fraction: 0.02, highlight_fraction: 0.008, sharpness: 140 },
+        raw_exif: { iso: 400, is_raw: true },
+        current_settings: { Exposure2012: 0, Temperature: 5300 },
+      },
+      {
+        photo_id: 'syn-p2',
+        shoot_type: 'portrait' as const,
+        scene_label: 'Studio Window',
+        stats: { width: 1024, height: 683, mean_luminance: 124, shadow_fraction: 0.006, highlight_fraction: 0.004, sharpness: 220 },
+        raw_exif: { iso: 400, is_raw: true },
+        current_settings: { Exposure2012: 0, Temperature: 5350 },
+      },
+      {
+        photo_id: 'syn-l1',
+        shoot_type: 'landscape_travel' as const,
+        scene_label: 'Golden Ridge',
+        stats: { width: 1280, height: 853, mean_luminance: 110, shadow_fraction: 0.015, highlight_fraction: 0.01, sharpness: 190 },
+        raw_exif: { iso: 100, is_raw: true },
+        current_settings: { Exposure2012: 0, Temperature: 6600 },
+      },
+    ];
+
+    const groups = groupPhotosByScene(syntheticPhotos);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].scene_label).toBe('studio-window');
+    expect(groups[0].anchor_photo_id).toBe('syn-p2');
+    expect(groups[1].scene_label).toBe('golden-ridge');
+    expect(groups[1].wb_bucket).toBe('warm');
+
+    // Fail closed when AI or paid cost is requested with gates off
+    const cleanEnv = { ZORYA_AI_ENABLED: 'false', ZORYA_ALLOW_PAID_AI: 'false' };
+    await expect(runPathABatchSceneReport({
+      batchId: 'path-a-gate-check',
+      photos: syntheticPhotos,
+      availablePresets: presets,
+      styleProfile: profile,
+      useAi: true,
+      env: cleanEnv,
+    })).rejects.toThrow(/AI routing blocked/);
+
+    await expect(runPathABatchSceneReport({
+      batchId: 'path-a-cost-check',
+      photos: syntheticPhotos,
+      availablePresets: presets,
+      styleProfile: profile,
+      usePaidAi: true,
+      env: cleanEnv,
+    })).rejects.toThrow(/paid AI blocked/);
+
+    const result = await runPathABatchSceneReport({
+      batchId: 'path-a-synthetic-01',
+      sourceLabel: '/tmp/synthetic-client/SyntheticExportFolder',
+      photos: syntheticPhotos,
+      availablePresets: presets,
+      styleProfile: profile,
+      env: cleanEnv,
+    });
+
+    expect(result.report.path_mode).toBe('path_a_local_roundtrip');
+    expect(result.report.ai_enabled).toBe(false);
+    expect(result.report.paid_ai_allowed).toBe(false);
+    expect(result.report.read_only).toBe(true);
+    expect(result.report.dry_run).toBe(true);
+    expect(result.report.privacy_mode).toBe('local_only');
+    expect(result.report.quota_usage_summary.total_calls).toBe(0);
+    expect(result.report.consolidated_summary).toEqual(expect.objectContaining({
+      total_scene_groups: 2,
+      total_photos: 3,
+      anchor_count: 2,
+      validated_count: 3,
+      rejected_count: 0,
+      awaiting_human_approval_count: 3,
+      quality_check_passed_count: 3,
+      quality_check_needs_review_count: 0,
+    }));
+
+    const studioGroup = result.report.scene_groups.find((g) => g.scene_label === 'studio-window')!;
+    expect(studioGroup.anchor_photo_id).toBe('syn-p2');
+    expect(studioGroup.photos[0].preset?.name).toBe(studioGroup.photos[1].preset?.name);
+    expect(studioGroup.photos[0].preset?.amount).toBe(studioGroup.photos[1].preset?.amount);
+    expect(studioGroup.photos[0].manual_corrections_after_preset).not.toEqual(
+      studioGroup.photos[1].manual_corrections_after_preset,
+    );
+    expect(result.xmpByPhotoId.size).toBe(3);
+    expect(result.xmpByPhotoId.get('syn-p2')).toContain('<x:xmpmeta');
+
+    expect(result.markdown).toContain('## Consolidated Summary');
+    expect(result.markdown).toContain('path_a_local_roundtrip');
+    expect(result.markdown).toContain('[studio-window]');
+    expect(result.markdown).not.toContain('synthetic-client');
+    expect(result.json).toContain('"consolidated_summary"');
+    expect(result.json).not.toContain('synthetic-client');
   });
 });
