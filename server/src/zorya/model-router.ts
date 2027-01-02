@@ -168,7 +168,10 @@ export function loadRouterConfig(env: NodeJS.ProcessEnv = process.env): RouterCo
     : path.join(resolveZoryaConfigDir(env), "router.json");
 
   if (fs.existsSync(externalConfigPath)) {
-    const rawConfig = readTextFileSafe(externalConfigPath, MAX_MANIFEST_JSON_BYTES, "router.json");
+    const rawConfig = readTextFileSafe(externalConfigPath, {
+      maxBytes: MAX_MANIFEST_JSON_BYTES,
+      label: "router.json",
+    });
     const parsed: unknown = JSON.parse(rawConfig);
     if (parsed && typeof parsed === "object") {
       fileConfig = parsed as Record<string, unknown>;
