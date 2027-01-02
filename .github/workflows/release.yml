@@ -19,15 +19,34 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
+
+# PT-BR: Release, publicação e IA permanecem bloqueados por padrão (fail-closed) até aprovação explícita em PR.
+# EN-GB: Release, publish, and AI remain locked OFF by default (fail-closed) until explicitly approved via PR.
+# AI-CTX: Prevents accidental main push, tag creation, npm publish, or GitHub release from manual dispatch.
+env:
+  ZORYA_AI_ENABLED: 'false'
+  ZORYA_ALLOW_PAID_AI: 'false'
+  ZORYA_RELEASE_ENABLED: 'false'
+  ZORYA_PUBLISH_ENABLED: 'false'
 
 jobs:
   prepare:
     name: Bump versions, tag, push
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Enforce release gate (fail-closed)
+        run: |
+          set -euo pipefail
+          if [ "${ZORYA_RELEASE_ENABLED}" != "true" ]; then
+            echo "Blocked: release workflow is locked (ZORYA_RELEASE_ENABLED=${ZORYA_RELEASE_ENABLED})." >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -193,6 +212,14 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
+      - name: Enforce publish gate (fail-closed)
+        run: |
+          set -euo pipefail
+          if [ "${ZORYA_PUBLISH_ENABLED}" != "true" ]; then
+            echo "Blocked: npm publish is locked (ZORYA_PUBLISH_ENABLED=${ZORYA_PUBLISH_ENABLED})." >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.prepare.outputs.version }}
@@ -222,9 +249,19 @@ jobs:
     name: Publish GitHub release
     needs: [prepare, build-bundle, build-binaries]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
+      - name: Enforce publish gate (fail-closed)
+        run: |
+          set -euo pipefail
+          if [ "${ZORYA_PUBLISH_ENABLED}" != "true" ]; then
+            echo "Blocked: GitHub release publish is locked (ZORYA_PUBLISH_ENABLED=${ZORYA_PUBLISH_ENABLED})." >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.prepare.outputs.version }}

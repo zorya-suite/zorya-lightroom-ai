@@ -1,7 +1,7 @@
 {
-  "automerge": true,
+  "automerge": false,
   "automergeStrategy": "squash",
-  "platformAutomerge": true,
+  "platformAutomerge": false,
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"

@@ -1,23 +1,31 @@
-# Auto-merge PRs labeled "automerge" once all required checks pass.
-# Uses GitHub native auto-merge; requires repo setting allow_auto_merge=true.
+# PT-BR: Auto-merge desativado por política do repositório (todo PR exige revisão e aprovação humana).
+# EN-GB: Auto-merge disabled by repository policy (every PR requires human review and approval).
+# AI-CTX: Trigger restricted to workflow_dispatch, least-privilege contents: read, and fail-closed ZORYA_AUTO_MERGE_ENABLED=false.
 name: Auto-merge
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, labeled, ready_for_review]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+
+env:
+  ZORYA_AI_ENABLED: 'false'
+  ZORYA_AUTO_MERGE_ENABLED: 'false'
 
 jobs:
-  auto-merge:
-    if: contains(github.event.pull_request.labels.*.name, 'automerge')
+  auto-merge-locked:
+    name: Auto-merge gate (locked)
     runs-on: ubuntu-latest
     steps:
-      - name: Enable auto-merge on green
-        run: gh pr merge --auto --squash "${PR}"
-        env:
-          PR: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
+      - name: Enforce auto-merge disabled
+        run: |
+          set -euo pipefail
+          if [ "${ZORYA_AUTO_MERGE_ENABLED}" != "true" ]; then
+            echo "Blocked: auto-merge is disabled (ZORYA_AUTO_MERGE_ENABLED=${ZORYA_AUTO_MERGE_ENABLED})." >&2
+            exit 1
+          fi
