@@ -1,7 +1,18 @@
-import type { ModelAuditEntry, ModelRouter, PerBatchCloudAuthorization } from "./model-router.js";
+import {
+  AI_GATE_ENV,
+  AI_PAID_COST_ENV,
+  AiCostNotAuthorizedError,
+  AiGateDisabledError,
+  parseAiGate,
+  parsePaidAiGate,
+  type ModelAuditEntry,
+  type ModelRouter,
+  type PerBatchCloudAuthorization,
+} from "./model-router.js";
 import type { PresetRecord } from "./preset-library.js";
 import { redactFilePath, redactSensitiveText, stripSensitiveExif } from "./privacy.js";
 import { generateStructuredRecipe, type ImageStatsSummary } from "./recipe-engine.js";
+import { buildProposedXmpSidecar } from "./roundtrip.js";
 import {
   applyRecipeSafelyOnVirtualCopy,
   type ApprovalStatus,
@@ -9,7 +20,7 @@ import {
   type SafeApplyResult,
 } from "./safe-apply.js";
 import type { ShootTypeKey, StyleProfile } from "./style-profile.js";
-import type { StructuredEditRecipe } from "./validator.js";
+import { validateRecipe, type StructuredEditRecipe, type ValidationResult } from "./validator.js";
 
 export interface BatchPhotoCandidate {
   photo_id: string;
@@ -22,6 +33,7 @@ export interface BatchPhotoCandidate {
 
 export interface SceneGroup {
   group_id: string;
+  scene_label: string;
   shoot_type: ShootTypeKey;
   lighting_bucket: "daylight_low_iso" | "mixed_mid_iso" | "low_light_high_iso";
   wb_bucket: "warm" | "neutral" | "cool";
@@ -35,6 +47,7 @@ export interface BatchPhotoReportEntry {
   virtual_copy_id?: string;
   approval_status: ApprovalStatus;
   confidence: number;
+  validation_passed?: boolean;
   plain_rationale: string;
   preset: {
     name: string;
@@ -56,15 +69,34 @@ export interface BatchPhotoReportEntry {
   };
 }
 
+export interface BatchConsolidatedSummary {
+  total_scene_groups: number;
+  total_photos: number;
+  anchor_count: number;
+  validated_count: number;
+  rejected_count: number;
+  awaiting_human_approval_count: number;
+  quality_check_passed_count: number;
+  quality_check_needs_review_count: number;
+  presets_used: Record<string, number>;
+}
+
 export interface BatchReportDocument {
   schema_version: "1.0.0";
   batch_id: string;
   generated_at: string;
+  path_mode?: "path_a_local_roundtrip" | "path_b_classic_bridge";
+  ai_enabled?: boolean;
+  paid_ai_allowed?: boolean;
+  read_only?: boolean;
+  dry_run?: boolean;
   privacy_mode: "local_only" | "cloud_downscaled_authorized";
   catalog_display: string;
   total_photos: number;
+  consolidated_summary?: BatchConsolidatedSummary;
   scene_groups: Array<{
     group_id: string;
+    scene_label?: string;
     shoot_type: ShootTypeKey;
     lighting_bucket: string;
     wb_bucket: string;
@@ -114,22 +146,75 @@ function anchorQualityScore(p: BatchPhotoCandidate): number {
   return p.stats.sharpness - clipPenalty - exposureCenterPenalty;
 }
 
+function normalizeSceneTag(raw?: string): string {
+  const normalized = (raw ?? "default").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+  return normalized || "default";
+}
+
+function computeConsolidatedSummary(
+  sceneGroups: BatchReportDocument["scene_groups"],
+): BatchConsolidatedSummary {
+  let totalPhotos = 0;
+  let anchorCount = 0;
+  let validatedCount = 0;
+  let rejectedCount = 0;
+  let awaitingHumanApprovalCount = 0;
+  let qualityPassedCount = 0;
+  let qualityNeedsReviewCount = 0;
+  const presetsUsed: Record<string, number> = {};
+
+  for (const group of sceneGroups) {
+    for (const photo of group.photos) {
+      totalPhotos++;
+      if (photo.is_anchor) anchorCount++;
+      if (photo.validation_passed === false) {
+        rejectedCount++;
+      } else {
+        validatedCount++;
+      }
+      if (photo.approval_status === "awaiting_human_approval") {
+        awaitingHumanApprovalCount++;
+      }
+      if (photo.before_after_summary.passes_quality_check) {
+        qualityPassedCount++;
+      } else {
+        qualityNeedsReviewCount++;
+      }
+      const presetKey = photo.preset ? photo.preset.name : "none";
+      presetsUsed[presetKey] = (presetsUsed[presetKey] ?? 0) + 1;
+    }
+  }
+
+  return {
+    total_scene_groups: sceneGroups.length,
+    total_photos: totalPhotos,
+    anchor_count: anchorCount,
+    validated_count: validatedCount,
+    rejected_count: rejectedCount,
+    awaiting_human_approval_count: awaitingHumanApprovalCount,
+    quality_check_passed_count: qualityPassedCount,
+    quality_check_needs_review_count: qualityNeedsReviewCount,
+    presets_used: presetsUsed,
+  };
+}
+
 export function groupPhotosByScene(photos: ReadonlyArray<BatchPhotoCandidate>): SceneGroup[] {
-  const buckets = new Map<string, BatchPhotoCandidate[]>();
+  const buckets = new Map<string, { sceneLabel: string; list: BatchPhotoCandidate[] }>();
   for (const photo of photos) {
     const exif = stripSensitiveExif(photo.raw_exif);
     const lighting = classifyLightingBucket(exif.iso);
     const wb = classifyWbBucket(photo.current_settings);
-    const sceneTag = (photo.scene_label ?? "default").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+    const sceneTag = normalizeSceneTag(photo.scene_label);
     const key = `${photo.shoot_type}__${sceneTag}__${lighting}__${wb}`;
-    const list = buckets.get(key) ?? [];
-    list.push(photo);
-    buckets.set(key, list);
+    const existing = buckets.get(key) ?? { sceneLabel: sceneTag, list: [] };
+    existing.list.push(photo);
+    buckets.set(key, existing);
   }
 
   const groups: SceneGroup[] = [];
   let index = 1;
-  for (const [, list] of buckets.entries()) {
+  for (const [, bucket] of buckets.entries()) {
+    const { sceneLabel, list } = bucket;
     const first = list[0];
     const exif = stripSensitiveExif(first.raw_exif);
     const sortedForAnchor = [...list].sort((a, b) => anchorQualityScore(b) - anchorQualityScore(a));
@@ -138,6 +223,7 @@ export function groupPhotosByScene(photos: ReadonlyArray<BatchPhotoCandidate>): 
     const ordered = [anchor, ...list.filter((p) => p.photo_id !== anchor.photo_id)];
     groups.push({
       group_id: `scene-${index++}`,
+      scene_label: sceneLabel,
       shoot_type: first.shoot_type,
       lighting_bucket: classifyLightingBucket(exif.iso),
       wb_bucket: classifyWbBucket(first.current_settings),
@@ -268,6 +354,7 @@ export async function runSceneConsistentBatch(opts: {
 
     reportGroups.push({
       group_id: group.group_id,
+      scene_label: group.scene_label,
       shoot_type: group.shoot_type,
       lighting_bucket: group.lighting_bucket,
       wb_bucket: group.wb_bucket,
@@ -303,9 +390,11 @@ export async function runSceneConsistentBatch(opts: {
     schema_version: "1.0.0",
     batch_id: redactSensitiveText(opts.batchId),
     generated_at: new Date().toISOString(),
+    path_mode: "path_b_classic_bridge",
     privacy_mode: opts.batchAuthorization?.authorized ? "cloud_downscaled_authorized" : "local_only",
     catalog_display: redactFilePath(opts.catalogPath),
     total_photos: opts.photos.length,
+    consolidated_summary: computeConsolidatedSummary(reportGroups),
     scene_groups: reportGroups,
     model_audit_trail: auditTrail,
     quota_usage_summary: {
@@ -319,6 +408,190 @@ export async function runSceneConsistentBatch(opts: {
   return { report, recipesByPhotoId, appliedByPhotoId };
 }
 
+export interface PathABatchSceneReportResult {
+  report: BatchReportDocument;
+  recipesByPhotoId: Map<string, StructuredEditRecipe>;
+  validationByPhotoId: Map<string, ValidationResult>;
+  xmpByPhotoId: Map<string, string>;
+  markdown: string;
+  json: string;
+}
+
+// PT-BR: Estrutura lote por cena e gera relatório consolidado no Caminho A em modo dry-run puro (sem plugin Classic, sem escrita em disco e com gates de IA/custo desligados por padrão).
+// EN-GB: Structures a scene-grouped batch and builds a consolidated Path A report in pure dry-run mode (no Classic plugin, no disk writes, AI/cost gates off by default).
+// AI-CTX: Reuses groupPhotosByScene, generateStructuredRecipe, validateRecipe, and buildProposedXmpSidecar while refusing unauthorized AI or paid-cost flags.
+export async function runPathABatchSceneReport(opts: {
+  batchId: string;
+  sourceLabel?: string;
+  photos: ReadonlyArray<BatchPhotoCandidate>;
+  availablePresets: ReadonlyArray<PresetRecord>;
+  styleProfile: StyleProfile;
+  commercialShoot?: boolean;
+  includeXmpPreviews?: boolean;
+  useAi?: boolean;
+  usePaidAi?: boolean;
+  env?: NodeJS.ProcessEnv;
+}): Promise<PathABatchSceneReportResult> {
+  const env = opts.env ?? process.env;
+  const aiEnabled = parseAiGate(env[AI_GATE_ENV]);
+  const paidAiAllowed = parsePaidAiGate(env[AI_PAID_COST_ENV]);
+
+  if (opts.useAi && !aiEnabled) {
+    throw new AiGateDisabledError(
+      `Path A batch AI routing blocked: ${AI_GATE_ENV} is false by default. Keep AI disabled for deterministic local dry-run.`,
+    );
+  }
+  if (opts.usePaidAi && !paidAiAllowed) {
+    throw new AiCostNotAuthorizedError(
+      `Path A batch paid AI blocked: ${AI_PAID_COST_ENV} is false by default. Paid/cloud AI calls are not authorized.`,
+    );
+  }
+
+  const groups = groupPhotosByScene(opts.photos);
+  const recipesByPhotoId = new Map<string, StructuredEditRecipe>();
+  const validationByPhotoId = new Map<string, ValidationResult>();
+  const xmpByPhotoId = new Map<string, string>();
+  const reportGroups: BatchReportDocument["scene_groups"] = [];
+
+  for (const group of groups) {
+    const anchor = group.photos[0];
+    const anchorGen = await generateStructuredRecipe({
+      photoId: anchor.photo_id,
+      batchId: opts.batchId,
+      shootType: anchor.shoot_type,
+      commercialShoot: opts.commercialShoot,
+      sceneNotes: anchor.scene_label,
+      stats: anchor.stats,
+      rawExif: anchor.raw_exif,
+      currentSettings: anchor.current_settings,
+      availablePresets: opts.availablePresets,
+      styleProfile: opts.styleProfile,
+    });
+
+    const anchorLock = anchorGen.selectedPreset && anchorGen.recipe.preset.mode !== "none"
+      ? {
+          preset: anchorGen.selectedPreset,
+          amount: anchorGen.recipe.preset.selected_amount ?? anchorGen.selectedPreset.recommended_amount.default,
+        }
+      : null;
+
+    const photoEntries: BatchPhotoReportEntry[] = [];
+
+    for (const photo of group.photos) {
+      const isAnchor = photo.photo_id === anchor.photo_id;
+      const generated = isAnchor
+        ? anchorGen
+        : await generateStructuredRecipe({
+            photoId: photo.photo_id,
+            batchId: opts.batchId,
+            shootType: photo.shoot_type,
+            commercialShoot: opts.commercialShoot,
+            sceneNotes: photo.scene_label,
+            stats: photo.stats,
+            rawExif: photo.raw_exif,
+            currentSettings: photo.current_settings,
+            availablePresets: opts.availablePresets,
+            anchorPresetLock: anchorLock,
+            styleProfile: opts.styleProfile,
+          });
+
+      const validation = validateRecipe(generated.recipe, {
+        shootType: photo.shoot_type,
+        qualityFloor: opts.styleProfile.quality_floor,
+      });
+
+      recipesByPhotoId.set(photo.photo_id, generated.recipe);
+      validationByPhotoId.set(photo.photo_id, validation);
+
+      if (validation.valid && opts.includeXmpPreviews !== false) {
+        xmpByPhotoId.set(photo.photo_id, buildProposedXmpSidecar(generated.recipe));
+      }
+
+      const presetMeta = generated.selectedPreset && generated.recipe.preset.mode !== "none"
+        ? {
+            name: generated.selectedPreset.name,
+            source: generated.selectedPreset.source,
+            license: generated.selectedPreset.license,
+            amount: generated.recipe.preset.selected_amount ?? generated.selectedPreset.recommended_amount.default,
+          }
+        : null;
+
+      photoEntries.push({
+        photo_id: redactSensitiveText(String(photo.photo_id)),
+        is_anchor: isAnchor,
+        approval_status: "awaiting_human_approval",
+        confidence: generated.recipe.confidence,
+        validation_passed: validation.valid,
+        plain_rationale: redactSensitiveText(generated.recipe.plain_explanation),
+        preset: presetMeta,
+        manual_corrections_after_preset: generated.recipe.global_adjustments,
+        history_steps: [],
+        before_after_summary: {
+          mean_luminance_before: photo.stats.mean_luminance,
+          mean_luminance_after: photo.stats.mean_luminance,
+          luminance_delta: 0,
+          highlight_clipping_before: photo.stats.highlight_fraction,
+          highlight_clipping_after: photo.stats.highlight_fraction,
+          shadow_clipping_before: photo.stats.shadow_fraction,
+          shadow_clipping_after: photo.stats.shadow_fraction,
+          passes_quality_check: validation.valid,
+        },
+      });
+    }
+
+    reportGroups.push({
+      group_id: group.group_id,
+      scene_label: group.scene_label,
+      shoot_type: group.shoot_type,
+      lighting_bucket: group.lighting_bucket,
+      wb_bucket: group.wb_bucket,
+      anchor_photo_id: redactSensitiveText(String(group.anchor_photo_id)),
+      anchor_preset: anchorLock
+        ? {
+            name: anchorLock.preset.name,
+            source: anchorLock.preset.source,
+            license: anchorLock.preset.license,
+            amount: anchorLock.amount,
+            rationale: redactSensitiveText(anchorGen.recipe.preset.reason),
+          }
+        : null,
+      photos: photoEntries,
+    });
+  }
+
+  const report: BatchReportDocument = {
+    schema_version: "1.0.0",
+    batch_id: redactSensitiveText(opts.batchId),
+    generated_at: new Date().toISOString(),
+    path_mode: "path_a_local_roundtrip",
+    ai_enabled: aiEnabled,
+    paid_ai_allowed: paidAiAllowed,
+    read_only: true,
+    dry_run: true,
+    privacy_mode: "local_only",
+    catalog_display: opts.sourceLabel ? redactFilePath(opts.sourceLabel) : "(path-a-local-dry-run)",
+    total_photos: opts.photos.length,
+    consolidated_summary: computeConsolidatedSummary(reportGroups),
+    scene_groups: reportGroups,
+    model_audit_trail: [],
+    quota_usage_summary: {
+      total_calls: 0,
+      local_calls: 0,
+      cloud_calls: 0,
+      total_tokens: 0,
+    },
+  };
+
+  return {
+    report,
+    recipesByPhotoId,
+    validationByPhotoId,
+    xmpByPhotoId,
+    markdown: generateBatchReportMarkdown(report),
+    json: generateBatchReportJson(report),
+  };
+}
+
 export function generateBatchReportJson(report: BatchReportDocument): string {
   return redactSensitiveText(JSON.stringify(report, null, 2));
 }
@@ -328,6 +601,10 @@ export function generateBatchReportMarkdown(report: BatchReportDocument): string
     `# Zorya Lightroom AI — Batch Editing Report (\`${report.batch_id}\`)`,
     "",
     `- **Generated At:** ${report.generated_at}`,
+    ...(report.path_mode ? [`- **Path Mode:** \`${report.path_mode}\``] : []),
+    ...(report.ai_enabled !== undefined ? [`- **AI Gate (\`${AI_GATE_ENV}\`):** \`${String(report.ai_enabled)}\``] : []),
+    ...(report.paid_ai_allowed !== undefined ? [`- **Paid AI Gate (\`${AI_PAID_COST_ENV}\`):** \`${String(report.paid_ai_allowed)}\``] : []),
+    ...(report.read_only !== undefined ? [`- **Read-Only / Dry-Run:** read_only=\`${String(report.read_only)}\`, dry_run=\`${String(report.dry_run ?? false)}\``] : []),
     `- **Catalog (Sanitized):** \`${report.catalog_display}\``,
     `- **Privacy Mode:** \`${report.privacy_mode}\``,
     `- **Total Photos:** ${report.total_photos}`,
@@ -335,8 +612,25 @@ export function generateBatchReportMarkdown(report: BatchReportDocument): string
     "",
   ];
 
+  if (report.consolidated_summary) {
+    const s = report.consolidated_summary;
+    const presetPairs = Object.entries(s.presets_used)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, count]) => `${name} (${count})`)
+      .join(", ");
+    lines.push("## Consolidated Summary");
+    lines.push(`- **Scene Groups:** ${s.total_scene_groups}`);
+    lines.push(`- **Anchors Selected:** ${s.anchor_count}`);
+    lines.push(`- **Validation:** ${s.validated_count} passed, ${s.rejected_count} rejected`);
+    lines.push(`- **Quality Checks:** ${s.quality_check_passed_count} passed, ${s.quality_check_needs_review_count} needs review`);
+    lines.push(`- **Awaiting Human Approval:** ${s.awaiting_human_approval_count}`);
+    lines.push(`- **Presets Used:** ${presetPairs || "None"}`);
+    lines.push("");
+  }
+
   for (const group of report.scene_groups) {
-    lines.push(`## Scene Group \`${group.group_id}\` — \`${group.shoot_type}\` (${group.lighting_bucket}, WB: ${group.wb_bucket})`);
+    const labelPart = group.scene_label ? ` [${group.scene_label}]` : "";
+    lines.push(`## Scene Group \`${group.group_id}\`${labelPart} — \`${group.shoot_type}\` (${group.lighting_bucket}, WB: ${group.wb_bucket})`);
     lines.push(`- **Anchor Photo:** \`${group.anchor_photo_id}\``);
     if (group.anchor_preset) {
       lines.push(
@@ -352,6 +646,9 @@ export function generateBatchReportMarkdown(report: BatchReportDocument): string
     for (const photo of group.photos) {
       lines.push(`### Photo \`${photo.photo_id}\`${photo.is_anchor ? " (Scene Anchor)" : ""}`);
       lines.push(`- **Approval Status:** \`${photo.approval_status}\` (Confidence: ${photo.confidence.toFixed(2)})`);
+      if (photo.validation_passed !== undefined) {
+        lines.push(`- **Recipe Validation:** ${photo.validation_passed ? "PASS" : "REJECTED"}`);
+      }
       if (photo.virtual_copy_id) {
         lines.push(`- **Virtual Copy ID:** \`${photo.virtual_copy_id}\``);
       }
